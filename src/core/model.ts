@@ -959,8 +959,10 @@ export interface Gate {
    * Условие применимости gate задачи: gate исполняется, только когда
    * настоящий diff фазы задевает один из шаблонов путей или неявный вход
    * gate; иначе пишется evidence `not-applicable`, которое не PASS.
+   * `{ always: true }` (harness 0.1.0-alpha.71) — gate исполняется всегда:
+   * применимость по умолчанию облегчённого режима к нему не выводится.
    */
-  when?: { paths: string[] };
+  when?: { paths: string[] } | { always: true };
 }
 /** Общие поля gate задачи и gate workspace. */
 const gateFields = z.object({
@@ -1323,13 +1325,15 @@ export const configSchema = z.object({
   gateTimeoutFloorMs: z.number().int().min(1000).max(600000).optional(),
   /**
    * Перенос evidence кандидата на интеграцию (`integrationReuse` политики
-   * harness, только `identical-tree`): если дерево integration-коммита равно
-   * дереву кандидата (target не сдвинулся), gates, прошедшие на кандидате, на
-   * интеграции не исполняются — пишутся записью «взято из кандидата». Поле
-   * workspace (обе формы конфигурации). Нет поля — каждый gate исполняется на
-   * интеграции, digest политики прежний.
+   * harness): если дерево integration-коммита равно дереву кандидата (target
+   * не сдвинулся), gates и ревью, прошедшие на кандидате, на интеграции не
+   * исполняются — пишутся записью «взято из кандидата». Поле workspace (обе
+   * формы конфигурации). Нет поля — умолчание облегчённого режима harness
+   * (alpha.71): перенос включён, digest политики прежний. `off` — каждый
+   * gate и ревью исполняются на интеграции; поле входит в digest исполнения,
+   * и его смена требует повторного утверждения планов.
    */
-  integrationReuse: z.literal('identical-tree').optional(),
+  integrationReuse: z.enum(['identical-tree', 'off']).optional(),
   /**
    * Вопросы исполнителя (`inputPolicy` политики harness): порог серьёзности
    * 1–10, с которого writer останавливается и спрашивает, 11 — автономный

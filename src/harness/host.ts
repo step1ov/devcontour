@@ -11,6 +11,7 @@ import {
   HarnessError,
   WORKSPACE_OWNER,
   contextDigest,
+  derivedRecordChecks,
   executionDigest,
   resultProblems,
   sha256,
@@ -562,6 +563,41 @@ export async function receiverTrees(
 }
 
 /**
+ * Сверка записей применимости по умолчанию (`notApplicable.derived`, harness
+ * alpha.71) своим Git: облегчённый режим не исполняет gate пакета workspace,
+ * который diff не задел, и получатель засчитывает такую запись только по
+ * своей сверке (`derivedRecordChecks`). Нет таких записей — `undefined`.
+ * Сбой сверки — отказ каждой записи с причиной, а не молчаливое доверие.
+ */
+export async function receiverDerivedChecks(
+  h: DevContour,
+  result: Pick<RunResult, 'repositoryId' | 'shas' | 'evidence'>,
+): Promise<ReadonlyMap<string, string | undefined> | undefined> {
+  const derived = result.evidence.filter((e) => e.notApplicable?.derived);
+  if (!derived.length) return undefined;
+  const shas = result.shas as { base?: string; candidate?: string };
+  const repo = policyFromConfig(h.config).repositories.find((r) => r.id === result.repositoryId);
+  const refuse = (reason: string) => new Map(derived.map((e) => [e.id, reason] as const));
+  if (!repo || !shas.base || !shas.candidate)
+    return refuse('нет SHA базы и кандидата или репозитория в политике получателя');
+  try {
+    return await derivedRecordChecks(
+      repository(h.config, result.repositoryId).path,
+      repo,
+      derived,
+      {
+        base: shas.base,
+        candidate: shas.candidate,
+      },
+    );
+  } catch (error) {
+    return refuse(
+      'сверка Git не выполнена: ' + (error instanceof Error ? error.message : String(error)),
+    );
+  }
+}
+
+/**
  * Получатель результата. Принятый результат DevContour уже записан в
  * задачу; доставка подтверждает его переносимость проверкой получателя и
  * отвечает receipt задачи. Изменённая постановка — конфликт с её текущей
@@ -583,9 +619,11 @@ export function devcontourResultSink(h: DevContour, store: DevContourExecutionSt
           `Результат ${result.runId} не принят задачей ${task.id}`,
         );
       const trees = await receiverTrees(h, result);
+      const derivedChecks = await receiverDerivedChecks(h, result);
       const problems = resultProblems(result, {
         ...(await receiverContext(h, store, task.id)),
         ...(trees ? { trees } : {}),
+        ...(derivedChecks ? { derivedChecks } : {}),
       });
       if (problems.length)
         throw new HarnessError(

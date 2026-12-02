@@ -199,7 +199,13 @@ export function receiptContext(
     }),
     graphId: RECEIPT_GRAPH,
     contracts: own.map(contractDocumentOf),
-    policy: policyFromConfig(h.config),
+    // Запись применимости по умолчанию (`notApplicable.derived`, облегчённый
+    // режим harness alpha.71) receipt засчитывает на слово исполнителя:
+    // проверка receipt — чистая функция без Git (её зовут синхронизация и
+    // проекции), а receipt — принятая история доверенного репозитория, как
+    // SHA и artifacts. Сверку своим Git делает доставка результата
+    // (`receiverDerivedChecks`). Политика исполнения поля не получает.
+    policy: { ...policyFromConfig(h.config), trustDerivedRecords: true },
     contextDigest: null,
     specDigest: specDigest(task),
     checkVersion: task.checkVersion ?? null,

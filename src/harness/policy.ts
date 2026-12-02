@@ -39,11 +39,38 @@ type Gate = Repository['gates'][number];
  * правила нет: на все блокирующие вопросы отвечает владелец. Поле не входит
  * ни в `executionDigest`, ни в утверждаемую часть политики.
  */
-export const LEAD_ANSWERS = { maxSeverity: 9, technical: true } as const satisfies NonNullable<
-  InputPolicy['leadAnswers']
->;
+export const LEAD_ANSWERS = {
+  maxSeverity: 9,
+  technical: true,
+  // Облегчённый режим (harness alpha.72/74) без поля отдал бы ведущему и
+  // технические вопросы с минимумом `declared` в областях `internal` и
+  // `migration`. Пустой список — прежнее правило DevContour: технический
+  // вопрос с любым минимумом — владельцу. Одно правило у движка и у
+  // маршрутизации DevContour (`leadDecides`).
+  technicalAreas: [],
+} as const satisfies NonNullable<InputPolicy['leadAnswers']>;
+/**
+ * Правило ответов ведущего в политике. В режиме `operator` — явный отказ
+ * (`technical: false`): без поля облегчённый режим harness (alpha.72) сам
+ * отдал бы ведущему технические вопросы, минуя панель владельца.
+ */
 export const leadAnswersOf = (config: Pick<Config, 'approvalMode'>) =>
-  config.approvalMode === 'agent' ? { ...LEAD_ANSWERS } : undefined;
+  config.approvalMode === 'agent'
+    ? { ...LEAD_ANSWERS, technicalAreas: [...LEAD_ANSWERS.technicalAreas] }
+    : undefined;
+const policyLeadAnswers = (config: Pick<Config, 'approvalMode'>) =>
+  leadAnswersOf(config) ?? { technical: false as const };
+
+/**
+ * Режим harness DevContour (alpha.69, решение владельца 2026-12-02): явно
+ * облегчённый — исполнитель и gates на хосте, граница записи вместо
+ * песочницы ОС; поток — прежний `works` (тонкого режима и solo в DevContour
+ * нет). Явное поле, а не умолчание: получатель receipt в другом clone
+ * переносит записи интеграции только при явном `light` (`integrationReuseOn`).
+ * В digest исполнения и границы harness поле не входит, в утверждаемую
+ * часть политики DevContour — тоже (`operational`).
+ */
+export const HARNESS_MODE = 'light' as const;
 
 /**
  * Решает ли ведущий запрос сам (ответ, снятие, замена). Неблокирующий запрос
@@ -284,15 +311,20 @@ export function policyFromConfig(
     ...(config.gateTimeoutFloorMs ? { gateTimeoutFloorMs: config.gateTimeoutFloorMs } : {}),
     // Перенос evidence кандидата — только заданный: без поля digest прежний.
     ...(config.integrationReuse ? { integrationReuse: config.integrationReuse } : {}),
-    ...(config.inputPolicy || leadAnswersOf(config)
-      ? {
-          inputPolicy: {
-            threshold: config.inputPolicy?.threshold ?? DEFAULT_INPUT_POLICY.threshold,
-            criticalPaths: config.inputPolicy?.criticalPaths ?? [],
-            ...(leadAnswersOf(config) ? { leadAnswers: leadAnswersOf(config) } : {}),
-          },
-        }
-      : {}),
+    // Правило ответов ведущего — всегда явное: см. `policyLeadAnswers`.
+    inputPolicy: {
+      threshold: config.inputPolicy?.threshold ?? DEFAULT_INPUT_POLICY.threshold,
+      criticalPaths: config.inputPolicy?.criticalPaths ?? [],
+      leadAnswers: policyLeadAnswers(config),
+    },
+    // Восстановление после отказов — прежнее правило DevContour (решение
+    // человека при исчерпании попыток, без шлюза диагностики): без поля
+    // harness (alpha.66) вывел бы `mode: lead` из технических ответов
+    // ведущего в режиме `agent`, и выдача отказывала бы
+    // `DIAGNOSIS_REQUIRED` до `harness diagnose`, которого DevContour не
+    // вызывает. Поле не входит в `executionDigest`.
+    recovery: { mode: 'user' },
+    harnessMode: HARNESS_MODE,
     reviewProbes: config.reviewProbes,
     maxAttempts: config.maxAttempts,
     repairBudget: config.repairBudget,
@@ -401,6 +433,11 @@ const operational = new Set([
   'resources',
   'approvalMode',
   'reuseImplementation',
+  // Режим harness и правило восстановления (alpha.66/69) — надзор, а не
+  // условие исполнения: у harness они вне `executionDigest`, и их запись в
+  // политику не требует нового утверждения плана.
+  'harnessMode',
+  'recovery',
 ]);
 export function approvalPolicyDigest(config: Config) {
   const approved = Object.fromEntries(

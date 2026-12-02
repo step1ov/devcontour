@@ -8,7 +8,12 @@ import {
   type Verification,
 } from './model.ts';
 import { createHash } from 'node:crypto';
-import { generatorIssues, pathsOverlap, type GeneratorPolicy } from 'devcontour-harness/contracts';
+import {
+  generatorIssues,
+  pathsOverlap,
+  whenPaths,
+  type GeneratorPolicy,
+} from 'devcontour-harness/contracts';
 import {
   codeReviewVendor,
   repositories,
@@ -113,12 +118,13 @@ export function validateWorkflow(config: Config) {
   for (const repo of repos) {
     // Условные gates (`when.paths`): то же правило, что у политики harness, —
     // но при загрузке конфигурации, с именем компонента, а не при сборке движка.
-    if (repo.gates.some((g) => g.when)) {
-      if (!repo.gates.some((g) => g.kind === 'test' && !g.when))
+    // `when.always` (harness alpha.71) — не условие: gate исполняется всегда.
+    if (repo.gates.some((g) => whenPaths(g))) {
+      if (!repo.gates.some((g) => g.kind === 'test' && !whenPaths(g)))
         throw new DomainError(
           `Компонент ${repo.id}: нужен хотя бы один test gate без when — иначе задача может не исполнить ни одного теста`,
         );
-      const generative = repo.gates.find((g) => g.when && g.property);
+      const generative = repo.gates.find((g) => whenPaths(g) && g.property);
       if (generative)
         throw new DomainError(
           `Компонент ${repo.id}: генеративный gate ${generative.id} не может быть условным (when)`,
@@ -341,7 +347,7 @@ export function validateTaskContext(
     if (
       !options.history &&
       !gates.some((id) =>
-        own.some((g) => g.id === id && g.kind === 'test' && (!g.when || linked.has(id))),
+        own.some((g) => g.id === id && g.kind === 'test' && (!whenPaths(g) || linked.has(id))),
       )
     )
       throw new DomainError(

@@ -622,6 +622,22 @@ export const hostNamespace: Record<Exclude<LocalNamespace, 'reproductions'>, str
   'input-requests': 'input-requests',
   // Сбросы предела совместных проверок набора (решение оператора).
   'joint-budget-resets': 'joint-budget-resets',
+  // Записи ведущего и выпуска harness (alpha.66–alpha.79): их пишут команды
+  // CLI harness (`lead begin|note`, `lead outline`, `release done`,
+  // `review-release`, `harness gates`, поток solo), которые DevContour не
+  // вызывает; движок читает их при регистрации графа и приёмке. Журнал
+  // ведущего harness — не `lead`: это имя у DevContour занято заданиями
+  // ведущего (`workflow-jobs`).
+  lead: 'harness-lead',
+  'release-outline': 'release-outline',
+  'work-seen': 'work-seen',
+  'release-base': 'release-base',
+  'release-brief': 'release-brief',
+  'run-start': 'run-start',
+  'process-list': 'process-list',
+  'gates-runs': 'gates-runs',
+  'solo-thread': 'solo-thread',
+  'round-epochs': 'round-epochs',
 };
 
 /** Учёт вызова: `taskId` ↔ `workId`, `boardId` ↔ `groupId`, `taskIds` ↔ `workIds`. */

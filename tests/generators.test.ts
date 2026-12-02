@@ -320,6 +320,10 @@ test('Реальный Git: правка данных роли admin даёт к
         roles,
         gates,
         repositories: [{ id: 'main', path: repo, configFile: 'devcontour.component.json' }],
+        // Генератор интеграции проверяется исполнением: облегчённый режим
+        // harness без поля перенёс бы фазу интеграции из кандидата (то же
+        // дерево), и генератор там не исполнился бы.
+        integrationReuse: 'off',
       },
       null,
       2,
