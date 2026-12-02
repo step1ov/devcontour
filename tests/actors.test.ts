@@ -153,7 +153,8 @@ test('actors: восстановление цикла ведущего — recov
     const parsed = valueReportSchema.parse(report);
     const recorded = parsed.autonomy.actions.recorded;
     assert.ok(recorded, 'вмешательства записаны событиями');
-    assert.deepEqual(recorded.retries, { operator: 1, recovery: 1, host: 0 });
+    // Повтор ведущего (`lead`, harness alpha.66) — свой счёт отчёта.
+    assert.deepEqual(recorded.retries, { operator: 1, recovery: 1, host: 0, lead: 0 });
     // Причина отказа попытки — событие attempt.diagnosed (не окружение — none).
     assert.ok(
       executionOf(f.h)

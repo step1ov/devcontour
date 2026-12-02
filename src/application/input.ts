@@ -2252,7 +2252,7 @@ export class InputService {
         // Постановка изменилась только перепривязкой контракта: применение
         // перенесёт ответ в новую редакцию (замена и перенос одной записью).
         ...(proposed.rebound ? { rebound: true } : {}),
-        problems: [...own, ...proposed.problems],
+        problems: [...own, ...proposed.problems.map(hostCarryText)],
       };
     } catch (error) {
       throw toDomain(error);
@@ -2578,4 +2578,16 @@ export class InputService {
       confirmRejectedRound === undefined ? {} : { confirmRejectedRound },
     );
   }
+}
+
+/**
+ * Выход из ушедшей остановки движок (harness alpha.60+) называет командой
+ * CLI harness (`harness input-carry`); у DevContour это свои операции:
+ * замена той же задачей и перенос ответа.
+ */
+export function hostCarryText(problem: string) {
+  return problem.replace(
+    /выход — перенос ответа одной командой: harness input-carry --request \S+ --reason …/,
+    'выход — supersedeInput: input_supersede с той же задачей, затем перенос ответа (input_context, input_review, input_target, input_apply)',
+  );
 }

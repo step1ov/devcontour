@@ -24,6 +24,8 @@ import { type FailureKind } from './failure.ts';
 import { needsRecheck, taskChecks, taskEvidence, unprovenReason } from './proof.ts';
 import { assertTaskProperties, type CheckDeclaration } from './checks.ts';
 import {
+  HarnessError,
+  MAX_NEUTRAL_FAILURES,
   draftIssues,
   recoveryActions,
   uncoveredGates as harnessUncoveredGates,
@@ -2990,7 +2992,25 @@ export class DevContour {
         // ведущий исправил gate или тест. Повтор ведущего агента без сброса
         // идёт этим актёром движка; сброс попыток — прежним (`host`), правило
         // сброса ведущего (`recovery.mode: lead`) в DevContour не включено.
-        engine.retry(id, reset, options.lead && t.environmentHold && !reset ? 'lead' : by);
+        try {
+          // Сброс — только исчерпанного бюджета, как прежде: с alpha.60 движок
+          // сбрасывает и неисчерпанные попытки по любой причине, а DevContour
+          // сообщает и журналирует сброс, только когда бюджет был исчерпан.
+          const neutral = (t.neutralFailures ?? 0) >= MAX_NEUTRAL_FAILURES;
+          const asked = exhausted || neutral ? reset : undefined;
+          engine.retry(id, asked, options.lead && t.environmentHold && !asked ? 'lead' : by);
+        } catch (error) {
+          // Отказ исчерпания (harness alpha.66+) называет команду CLI harness
+          // (`harness retry --work … --reset`); оператор DevContour
+          // повторяет задачу своей командой.
+          if (error instanceof HarnessError && error.code === 'ATTEMPTS_EXHAUSTED')
+            throw new HarnessError(
+              'ATTEMPTS_EXHAUSTED',
+              error.message.replace(/ — harness retry --work \S+ --reset --reason "…"$/, '') +
+                ` — повторите со сбросом: devcontour retry --task ${id} --reset --reason "…"`,
+            );
+          throw error;
+        }
         const data =
           exhausted && reset
             ? { taskId: id, reset: { spent, reason: reset.reason.trim() } }
