@@ -11,10 +11,12 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { configSchema, type Evidence } from '../src/core/model.ts';
@@ -554,10 +556,20 @@ console.log('REPORT=' + process.env.DEVCONTOUR_PROPERTY_REPORT + ' SWAPPED=' + s
  * системы и с префиксом контура. Любой другой путь — провал теста, а не
  * удаление: без этой проверки тест однажды удалил весь системный TMPDIR.
  */
+/** Корень временных файлов controller облегчённого режима для каталога состояния (`controllerTempRoot` harness). */
+const controllerRoot = (stateDir: string) =>
+  join(
+    '/tmp',
+    `hx-${createHash('sha256').update(stateDir).digest('hex').slice(0, 12)}-${userInfo().uid}`,
+  );
 async function removeControllerDir(path: string, prefix: string, nested: string) {
   const dir = await realpath(path).catch(() => undefined);
   if (!dir) return;
-  assert.equal(dirname(dir), await realpath(tmpdir()), `не каталог контура: ${dir}`);
+  const parent = dirname(dir);
+  assert.ok(
+    parent === (await realpath(tmpdir())) || /^\/private\/tmp\/hx-[0-9a-f]{12}-\d+$/.test(parent),
+    `не каталог контура: ${dir}`,
+  );
   assert.ok(basename(dir).startsWith(prefix), `не каталог контура: ${dir}`);
   await chmod(join(dir, nested), 0o700).catch(() => undefined);
   await rm(dir, { recursive: true, force: true });
@@ -723,6 +735,7 @@ for (const [name, script, mode] of [
       const p = await project();
       let store: Store | undefined, scheduler: Scheduler | undefined;
       let scratch: string | undefined;
+      let hx: string | undefined;
       process.env.DEVCONTOUR_TEST_PROPERTY_SECRET = SECRET;
       // Свой временный каталог: файлы тестов идут параллельными процессами,
       // и каталоги контура других проверок иначе попадали бы в сравнение.
@@ -731,7 +744,6 @@ for (const [name, script, mode] of [
       const ownTmp = await realpath(await mkdtemp(join(tmpdir(), 'o-')));
       const systemTmp = process.env.TMPDIR;
       process.env.TMPDIR = ownTmp;
-      const before = new Set(await readdir(tmpdir()));
       try {
         await writeFile(join(p.repo, 'leak.mjs'), script);
         await git(p.repo, 'init', '-q', '-b', 'main');
@@ -804,12 +816,14 @@ for (const [name, script, mode] of [
         assert.ok(e, 'evidence записано');
         const log = await readFile(e.log, 'utf8');
         if (mode === 'os') {
-          // Отказ уборки обрывает runCheck до сохранения вывода команды:
-          // доказательство операции — оставленный каталог контура с
+          // Облегчённый режим harness (alpha.69): каталоги проверок controller
+          // (`dc-gate-*`, `dc-start-*`) — в своём `/tmp/hx-<хеш каталога
+          // состояния>-<uid>`, а не во временном каталоге процесса.
+          // Доказательство операции — оставленный каталог проверки с
           // каталогом-секретом внутри.
-          const left = (await readdir(tmpdir())).filter(
-            (n) =>
-              n.startsWith('dc-gate-') && !before.has(n) && existsSync(join(tmpdir(), n, SECRET)),
+          hx = controllerRoot(p.root);
+          const left = (await readdir(hx).catch(() => [] as string[])).filter(
+            (n) => n.startsWith('dc-gate-') && existsSync(join(hx!, n, SECRET)),
           );
           // Причина отказа gate в сообщении: под нагрузкой проверка изредка не
           // оставляет каталога, и без неё флейк не разобрать.
@@ -818,10 +832,10 @@ for (const [name, script, mode] of [
             1,
             `операция проверки действительно выполнена; gate: ${e.summary ?? ''}; лог: ${log.slice(-600)}`,
           );
-          scratch = join(tmpdir(), left[0]);
+          scratch = join(hx, left[0]);
           // Отказ уборки scratch не оставляет каталог меток старта.
           assert.deepEqual(
-            (await readdir(tmpdir())).filter((n) => n.startsWith('dc-start-') && !before.has(n)),
+            (await readdir(hx)).filter((n) => n.startsWith('dc-start-')),
             [],
           );
         } else assert.match(log, /DONE/, 'операция проверки действительно выполнена');
@@ -832,6 +846,10 @@ for (const [name, script, mode] of [
       } finally {
         delete process.env.DEVCONTOUR_TEST_PROPERTY_SECRET;
         if (scratch) await removeControllerDir(scratch, 'dc-gate-', SECRET);
+        // Каталог controller этого теста (свой хеш каталога состояния) — только
+        // пустой: rmdir не снимает чужое.
+        if (hx && /^hx-[0-9a-f]{12}-\d+$/.test(basename(hx)) && dirname(hx) === '/tmp')
+          await rmdir(hx).catch(() => undefined);
         if (systemTmp === undefined) delete process.env.TMPDIR;
         else process.env.TMPDIR = systemTmp;
         // Удаляется только каталог, созданный этим тестом.
