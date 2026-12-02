@@ -2047,16 +2047,89 @@ same-vendor-allowed`) само выбирает этому автору ревь
 
 ### 0.4.0-alpha.56 (не выпущена)
 
-- **Движок devcontour-harness 0.1.0-alpha.58.** Зависимость закреплена на
-  точной версии из npm (прежде — 0.1.0-alpha.55; alpha.56 и alpha.57 входят
-  в неё). `stateVersion`, `policyVersion`, `handoffVersion`, `reportVersion`
-  и `viewVersion` прежние; представление оператора `harness view` —
-  `viewRevision: 2` с необязательными `questions[].answerBasis`,
-  `history.totals`, `works[].stage.typical`, `activity[]` и строкой
-  `works[].target.remote.line`, токен `source.token` зависит только от
-  содержимого. DevContour эти поля, `target.remote` из `status`/`result` и
-  строку сводки попыток (`attempts.line`) не читает и не показывает; что в
-  его ответах меняется — ниже.
+- **Движок devcontour-harness 0.1.0-alpha.82.** Прежде — 0.1.0-alpha.55;
+  alpha.56–alpha.81 входят в неё (пункты alpha.58 — ниже, общие правила
+  движка — `node_modules/devcontour-harness/docs/upgrade.md`, разделы
+  alpha.59–alpha.82). Пока alpha.82 нет в npm, зависимость на ветке —
+  локальный архив (`file:`); перед выпуском она возвращается к точной
+  версии из npm командой `scripts/pin-harness.mjs` (версия, `--commit`,
+  `--archive`). `stateVersion`, `policyVersion`,
+  `handoffVersion`, `reportVersion` и `viewVersion` прежние; схемы JSON
+  расширены необязательными полями. DevContour не читает `harness view`
+  (`viewRevision` 11), `harness status`, `lead drive`, `review-release` и
+  `release done`: новые поля, исходы и коды выхода этих команд в его
+  ответах не появляются.
+- **Облегчённый режим harness — явно.** Политика исполнения DevContour
+  пишет `harnessMode: "light"` (решение владельца): исполнитель и gates
+  идут на хосте с сетью, Docker и браузером под одной границей — записью
+  только в своё дерево попытки, временный каталог и кеши (macOS —
+  `sandbox-exec`, Linux — bubblewrap); ревьюер — по-прежнему в песочнице
+  ОС. Это защита от случайной записи, а не граница безопасности: чтение
+  вне дерева попытки исполнителю открыто. `isolation.mode: none` —
+  облегчённый режим без границы записи. Поток — прежний (`works`):
+  тонкого режима и solo в DevContour нет. Режим — надзор: digest
+  исполнения и утверждаемая часть политики DevContour не меняются,
+  утверждённые задачи нового согласования не требуют.
+- **Прежние правила решений — явно.** Без полей облегчённый режим отдал бы
+  ведущему технические вопросы в режиме `operator` и вопросы с минимумом
+  `declared` в областях `internal`/`migration` в режиме `agent`, а
+  технические ответы ведущего включили бы восстановление `recovery.mode:
+lead` с отказом выдачи `DIAGNOSIS_REQUIRED` до `harness diagnose`.
+  Политика DevContour пишет `inputPolicy.leadAnswers` (`operator` —
+  `{ technical: false }`, `agent` — прежнее правило с `technicalAreas:
+[]`) и `recovery: { mode: user }`. Порог вопросов по умолчанию (7)
+  теперь записан в политике и без `inputPolicy` в конфигурации.
+- **Перенос на интеграцию — умолчание.** Без `integrationReuse` в
+  конфигурации облегчённый режим переносит PASS gates и ревью кандидата
+  на интеграцию, когда дерево слияния равно дереву кандидата (хост
+  объявляет поддержку). Прежнее поведение — `"integrationReuse": "off"`
+  (поле входит в digest исполнения: утверждения задач нужно повторить).
+- **Gates пакетов workspace по умолчанию условны (alpha.71).** Gate без
+  `when`, привязанный к пакету (`pnpm --filter`, `npm -w`, `cwd` в пакете),
+  не исполняется, если diff от его зелёного SHA не задел пакет, его
+  зависимости и неявные входы; первая попытка после обновления исполняет
+  всё (версия harness входит в основание gate). Gate, который читает
+  файлы вне пакета не через зависимость workspace, отметьте
+  `when.always` (`{ "always": true }`) — конфигурация DevContour принимает эту форму, и
+  такой gate не считается условным (doctor, проверка задач, перенос
+  проверки базы). Доставка результата сверяет такие записи
+  (`notApplicable.derived`) своим Git (`derivedRecordChecks`); проверка
+  receipt Git sync — чистая и засчитывает их на слово исполнителя
+  (`trustDerivedRecords` только в политике получателя).
+- **Состояние движка сохраняется полностью.** Задача хранит новые поля
+  исполнения (`providerUnreachable`, `codeReviewDecisions`, `rework`,
+  `leadRecovery`, `proposals`, `research`, `environmentHold`), управление
+  очередью — `pausedBy`; новые пространства локальных записей движка
+  (журнал ведущего — `harness-lead`, `release-*`, `work-seen`,
+  `run-start`, `process-list`, `gates-runs`, `solo-thread`,
+  `round-epochs`) лежат в `local_workflow`. Попытка получает поле хоста
+  `diagnosed` — причину из события `attempt.diagnosed`.
+- **Новые причины отказов — словами.** Зависший исполнитель с alpha.79 —
+  отказ среды (`environment`, причина `stalled`), не засчитан и без паузы
+  очереди: панель называет его зависанием, как прежний класс `stalled`.
+  Причины среды `writer-environment`, `gate-environment`,
+  `merge-conflict`, `provider-unreachable` (повтор через 1, 3, 10, 10, 10
+  мин, шестой отказ подряд — ведущему), `provider-incomplete`,
+  `toolchain`, `gate-definition`, `sandbox-*` панель называет словами
+  справочника harness. Стадии `prepare`, `integration-prepare`,
+  `dependency-store`, `cleanup-leftovers` подписаны. У действия диагноза
+  `diagnose` — своя карточка во «Внимании».
+- **Удержание gate снимает ведущий.** Отказ среды без повтора (gate
+  упал, не назвав причины, — `gate-definition`) удерживает gate
+  (`ENVIRONMENT_GATE_HELD`): работы с ним не выдаются. Удержание снимает
+  смена определения gate или повтор ведущего агента (`task_retry`, CLI
+  `retry --by host`) без сброса — он идёт в движок актёром `lead`; повтор
+  человека удержание не снимает.
+- **doctor и проба установки.** Строка `isolation` называет облегчённый
+  режим; предупреждения о доменах реестра для gates установки больше нет
+  (сеть у gates открыта); проба установки идёт под границей записи, как
+  gates попыток.
+- **Откат на 0.4.0-alpha.55 — только резервной копией.** Строгие схемы
+  harness alpha.55 не читают записи alpha.59+ (попытки с `writerBlocked`,
+  причины `provider-unreachable`, `provider-incomplete`, решения ревью
+  кода, доработки, разборы ведущего, удержания gate) и политику с
+  `harnessMode`, `recovery`, `when.always`, `integrationReuse: off`.
+  Сделайте `devcontour backup` до обновления и откатывайтесь на неё.
 - **Новейшее задание ведущего — по номеру постановки, а не по часам.**
   Новое задание очереди (`workflow-jobs`) получает от движка номер `seq`.
   DevContour выбирает последнее задание доски или ChangeSet по нему
