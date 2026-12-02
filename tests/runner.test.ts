@@ -52,7 +52,10 @@ test('Writer and both reviewers use the same memory snapshot despite a later kno
     const run = f.store.read().runs.find((r) => r.taskId === task.id)!;
     assert.equal(run.status, 'succeeded');
     assert.deepEqual(run.memory!.ids, [record.id]);
-    assert.equal(prompts.length, 3);
+    // Облегчённый режим harness переносит ревью кандидата на интеграцию при
+    // том же дереве (integrationReuse, alpha.71): тогда второго ревью нет.
+    const reusedReview = run.evidence.some((e) => e.phase === 'integration' && e.reusedEvidence);
+    assert.equal(prompts.length, reusedReview ? 2 : 3);
     assert.ok(
       prompts.every(
         (p) => p.includes('OriginalMemoryMarker') && !p.includes('CorrectedMemoryMarker'),

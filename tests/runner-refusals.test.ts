@@ -406,7 +406,8 @@ test('Ответ ревьюера вне протокола находок — �
       .read()
       .runs.filter((r) => r.taskId === task.id)
       .flatMap((r) => r.evidence)
-      .filter((e) => e.kind === 'review' && e.passed);
+      // Запись, перенесённая из кандидата (облегчённый режим), — не свой раунд.
+      .filter((e) => e.kind === 'review' && e.passed && !e.reusedEvidence);
     assert.ok(accepted.length);
     assert.ok(accepted.every((e) => e.reviewRound?.mode === 'legacy'));
   } finally {
