@@ -21,8 +21,14 @@ import {
 } from '../core/repositories.ts';
 import { DevContourExecutionStore, harnessVersion } from '../harness/index.ts';
 import { projectionOptions } from '../harness/host.ts';
-import { policyFromConfig, technicalReviewer } from '../harness/policy.ts';
-import { checkoutPath, matchingPaths, standaloneScope, whenPaths } from 'devcontour-harness';
+import { HARNESS_MODE, policyFromConfig, technicalReviewer } from '../harness/policy.ts';
+import {
+  checkoutPath,
+  hostEnvironment,
+  matchingPaths,
+  standaloneScope,
+  whenPaths,
+} from 'devcontour-harness';
 import { isolationSupport } from './isolation.ts';
 import { quickSetupMarks } from './quick.ts';
 import { ATTENTION_NAMESPACE } from '../application/attention.ts';
@@ -106,6 +112,9 @@ export function isInstallStep(command: string[] = []) {
  */
 export async function installNetworkCheck(config: Config): Promise<Check | undefined> {
   if (config.isolation.mode !== 'os') return undefined;
+  // Облегчённый режим harness (alpha.69): gates идут на хосте с сетью —
+  // домены песочницы установку не закрывают.
+  if (hostEnvironment({ harnessMode: HARNESS_MODE })) return undefined;
   const allowed = new Set(config.isolation.domains);
   const missing = new Set<string>();
   const installs: string[] = [];
@@ -860,7 +869,12 @@ export async function doctor(
     const support = isolationSupport();
     if (!support.ok) throw new Error(support.detail + '. Или явно задайте isolation.mode: none');
     return (
-      'Проверки, исполнитель и ревьюер — в песочнице ОС' +
+      // Облегчённый режим harness (alpha.69): исполнитель и gates — на хосте
+      // с сетью и Docker под границей записи (тот же механизм ОС), ревьюер —
+      // в песочнице ОС.
+      (hostEnvironment({ harnessMode: HARNESS_MODE })
+        ? 'Облегчённый режим harness: исполнитель и проверки — на хосте с сетью, запись только в своё дерево попытки, временный каталог и кеши; ревьюер — в песочнице ОС'
+        : 'Проверки, исполнитель и ревьюер — в песочнице ОС') +
       (support.detail ? `; ${support.detail}` : '')
     );
   });

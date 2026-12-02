@@ -205,20 +205,17 @@ test('pnpm и npm setup открывают песочнице реестр па�
       assert.equal(config.isolation.mode, 'os');
       assert.deepEqual(config.isolation.domains, ['registry.npmjs.org']);
       assert.equal(await installNetworkCheck(config), undefined);
-      // Конфигурация без доменов: doctor предупреждает о gate установки.
+      // Облегчённый режим harness (alpha.69): gates установки идут на хосте
+      // с сетью — домены песочницы им не нужны, и doctor не предупреждает ни
+      // без доменов, ни о реестре из .npmrc вне них.
       const closed = { ...config, isolation: { mode: 'os' as const, domains: [] } };
-      const warning = await installNetworkCheck(closed);
-      assert.equal(warning?.status, 'degraded');
-      assert.match(warning?.detail ?? '', /main:install/);
-      assert.match(warning?.detail ?? '', /registry\.npmjs\.org/);
+      assert.equal(await installNetworkCheck(closed), undefined);
       assert.equal(
         await installNetworkCheck({ ...closed, isolation: { mode: 'none', domains: [] } }),
         undefined,
       );
-      // Домены есть, но не реестр из .npmrc — тоже предупреждение.
       writeFileSync(join(root, '.npmrc'), 'registry=https://npm.example.test/\n');
-      const stale = await installNetworkCheck(config);
-      assert.match(stale?.detail ?? '', /npm\.example\.test/);
+      assert.equal(await installNetworkCheck(config), undefined);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
