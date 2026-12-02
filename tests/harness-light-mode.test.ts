@@ -5,17 +5,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  controlStateSchema,
+  diagnosisActions,
   executionDigest,
   localSchemas,
   recoveryPolicyOf,
+  workStateSchema,
   type RunResult,
 } from 'devcontour-harness';
 import { configSchema } from '../src/core/model.ts';
 import { approvalPolicyDigest, HARNESS_MODE, policyFromConfig } from '../src/harness/policy.ts';
 import { receiverDerivedChecks } from '../src/harness/host.ts';
 import { receiptContext } from '../src/harness/receipt.ts';
-import { hostNamespace } from '../src/harness/projection.ts';
+import {
+  controlOf,
+  hostNamespace,
+  putWork,
+  setControl,
+  workFields,
+  workOf,
+} from '../src/harness/projection.ts';
 import { config, fixture, input } from './helpers.ts';
+import { executionOf } from '../src/harness/execution.ts';
+import { environmentCauseText, stalledRun } from '../src/core/work-status.ts';
+import type { Run } from '../src/core/model.ts';
+import { quietActions, workTitles } from '../src/application/attention.ts';
 
 const live = (approvalMode: 'agent' | 'operator') =>
   configSchema.parse({
@@ -117,4 +131,134 @@ test('Пространства локальных записей движка �
   assert.equal(hostNamespace.lead, 'harness-lead');
   const spaces = Object.values(hostNamespace);
   assert.equal(new Set(spaces).size, spaces.length, 'каждому пространству — своё место');
+});
+
+test('Поля исполнения движка новых версий сохраняются в задаче и в управлении очередью', () => {
+  const engine = Object.keys(workStateSchema.shape).filter(
+    (k) => !['id', 'graphId', 'order'].includes(k),
+  );
+  assert.deepEqual(
+    engine.filter((k) => !(workFields as readonly string[]).includes(k)),
+    [],
+    'каждое поле WorkState хранится задачей',
+  );
+  const f = fixture();
+  try {
+    const task = f.h.addTask(f.h.createBoard('Fields').id, input('Task'));
+    f.store.change('test.fields', (s) => {
+      const work = workOf(
+        s,
+        s.tasks.find((t) => t.id === task.id)!,
+      );
+      putWork(s, { ...work, providerUnreachable: 2 });
+      setControl(s, { ...controlOf(s), paused: true, pauseReason: 'operator', pausedBy: 'lead' });
+    });
+    const s = f.store.read();
+    assert.equal(
+      workOf(
+        s,
+        s.tasks.find((t) => t.id === task.id)!,
+      ).providerUnreachable,
+      2,
+    );
+    assert.equal(controlOf(s).pausedBy, 'lead');
+    assert.ok('pausedBy' in controlStateSchema.shape);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('Причина отказа попытки: зависание alpha.79 (environment/stalled) — зависание; причины среды — словами справочника', () => {
+  assert.equal(stalledRun({ failureKind: 'stalled' }), true, 'прежний класс');
+  assert.equal(
+    stalledRun({ failureKind: 'environment', diagnosed: { cause: 'stalled', counted: false } }),
+    true,
+  );
+  assert.equal(
+    stalledRun({
+      failureKind: 'environment',
+      diagnosed: { cause: 'provider-unreachable', counted: false },
+    }),
+    false,
+  );
+  for (const cause of [
+    'writer-environment',
+    'gate-environment',
+    'merge-conflict',
+    'provider-unreachable',
+    'provider-incomplete',
+    'toolchain',
+    'gate-definition',
+    'sandbox-process-list',
+  ] as const)
+    assert.ok(environmentCauseText({ diagnosed: { cause, counted: false } }), cause);
+  assert.match(
+    environmentCauseText({ diagnosed: { cause: 'provider-unreachable', counted: false } })!,
+    /Провайдер модели недоступен/,
+  );
+  // Без события — причина без повтора из самой попытки.
+  assert.ok(environmentCauseText({ environmentCause: 'gate-definition' }));
+  for (const cause of ['none', 'other', 'stalled'] as const)
+    assert.equal(environmentCauseText({ diagnosed: { cause, counted: false } }), undefined, cause);
+  assert.equal(environmentCauseText({}), undefined);
+});
+
+test('Событие attempt.diagnosed записывает причину у попытки DevContour', () => {
+  const f = fixture();
+  try {
+    const task = f.h.addTask(f.h.createBoard('Diagnosed').id, input('Task'));
+    f.store.change('test.run', (s) => {
+      s.runs.push({ id: 'run-1', taskId: task.id, status: 'failed' } as unknown as Run);
+    });
+    executionOf(f.h).store.transact('run.failed', (tx) =>
+      tx.emit({
+        type: 'attempt.diagnosed',
+        workId: task.id,
+        runId: 'run-1',
+        payload: { failureKind: 'environment', cause: 'provider-unreachable', counted: false },
+      }),
+    );
+    const run = f.store.read().runs.find((r) => r.id === 'run-1')!;
+    assert.deepEqual(run.diagnosed, { cause: 'provider-unreachable', counted: false });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('Удержание gate (environmentHold) снимает повтор ведущего агента, а не повтор человека', () => {
+  const f = fixture();
+  try {
+    const task = f.h.addTask(f.h.createBoard('Held').id, input('Task'));
+    const hold = {
+      repositoryId: 'main',
+      gate: 'unit',
+      digest: 'a'.repeat(64),
+      runId: 'run-held',
+      at: new Date().toISOString(),
+      cause: 'gate-definition' as const,
+    };
+    const fail = () =>
+      f.store.change('test.held', (s) => {
+        const t = s.tasks.find((x) => x.id === task.id)!;
+        Object.assign(t, { status: 'failed', attempt: 1, failure: 'gate', environmentHold: hold });
+      });
+    fail();
+    f.h.retry(task.id, undefined, 'operator');
+    assert.deepEqual(
+      f.store.read().tasks.find((x) => x.id === task.id)!.environmentHold,
+      hold,
+      'повтор человека удержание не снимает (правило harness)',
+    );
+    fail();
+    f.h.retry(task.id, undefined, 'host', { lead: true });
+    assert.equal(f.store.read().tasks.find((x) => x.id === task.id)!.environmentHold, undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('Центр внимания: у каждого действия диагноза harness — заголовок карточки или тихое действие', () => {
+  const missing = diagnosisActions.filter((a) => !quietActions.has(a) && !workTitles[a]);
+  assert.deepEqual(missing, []);
+  assert.equal(workTitles.diagnose('T'), 'Задача «T» ждёт разбора отказов');
 });

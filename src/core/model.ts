@@ -350,6 +350,27 @@ export interface Task extends TaskInput {
   failureFingerprint?: string;
   /** Незасчитанные отказы окружения после начала работы (счётчик движка). */
   neutralFailures?: number;
+  /*
+   * Поля исполнения движка harness 0.1.0-alpha.60–alpha.81 (`WorkState`):
+   * хранятся как есть и в Git не переносятся (локальная операция установки).
+   * Без них движок терял бы при каждой записи решения ревью кода, доработку
+   * после приёмки, разборы ведущего, удержание gate и счёт недоступности
+   * провайдера.
+   */
+  /** Отказы подряд «провайдер недоступен» (alpha.81): пауза перед повтором. */
+  providerUnreachable?: number;
+  /** Находки ревью кода, принятые ограничением (alpha.60, `review-accept`). */
+  codeReviewDecisions?: import('devcontour-harness').WorkState['codeReviewDecisions'];
+  /** Доработка принятой работы (alpha.65). */
+  rework?: import('devcontour-harness').WorkState['rework'];
+  /** Разборы и сбросы ведущего (alpha.66). */
+  leadRecovery?: import('devcontour-harness').WorkState['leadRecovery'];
+  /** Предложения исполнителя: follow-up и разделение (alpha.70). */
+  proposals?: import('devcontour-harness').WorkState['proposals'];
+  /** Исследование исполнителя (alpha.70). */
+  research?: import('devcontour-harness').WorkState['research'];
+  /** Удержание gate отказом окружения без повтора (alpha.66). */
+  environmentHold?: import('devcontour-harness').WorkState['environmentHold'];
   approval?: Approval;
   /**
    * Снимок контекста с ответами на вопросы исполнителя, активированный
@@ -690,6 +711,26 @@ export interface Run {
   blocked?: boolean;
   failureKind?: FailureKind;
   failureFingerprint?: string;
+  /*
+   * Поля попытки движка harness 0.1.0-alpha.59–alpha.79 (`AttemptState`):
+   * хранятся как записал движок (`putAttempt` переносит все ключи схемы).
+   */
+  /** Причина отказа окружения без повтора (alpha.66, `noRetryEnvironmentCauses`). */
+  environmentCause?: import('devcontour-harness').AttemptState['environmentCause'];
+  /**
+   * Разбор отказа движком (событие `attempt.diagnosed`): причина из полного
+   * перечня `environmentCauses` — например `stalled` (зависший исполнитель,
+   * alpha.79: класс `environment`), `provider-unreachable` (сеть до
+   * провайдера, alpha.81), `writer-environment` (alpha.59) — и засчитан ли
+   * отказ. Поле хоста: пишет хранилище DevContour при событии; у попыток
+   * прежних версий его нет.
+   */
+  diagnosed?: { cause: import('devcontour-harness').EnvironmentCause; counted: boolean };
+  /** Причина остановки для ведущего (`gate-environment`, `merge-conflict`; alpha.73). */
+  leadCause?: import('devcontour-harness').AttemptState['leadCause'];
+  /** Исполнитель назвал шаг, закрытый окружением (alpha.59, `writer-environment`). */
+  writerBlocked?: boolean;
+  writerSummary?: string;
   /** Объявленные свойства, с которыми связан блокирующий отказ попытки. */
   properties?: string[];
   /** Свойства, названные ревьюером, но не объявленные: только для разбора. */
@@ -911,6 +952,12 @@ export interface DevContourState {
    * внимания и `session_handoff`.
    */
   pauseActor?: { by: 'lead'; at: string; reason?: string };
+  /**
+   * Пауза `operator` ведущего по записи движка (`ControlState.pausedBy`,
+   * harness alpha.72). DevContour отмечает паузу ведущего своим
+   * `pauseActor`; поле хранится, чтобы запись движка не терялась.
+   */
+  pausedBy?: 'lead';
   /**
    * Классы отказов, держащие выдачу. Их несколько намеренно: временный
    * обрыв и отказ провайдера могут прийти с разных досок, и запомнив

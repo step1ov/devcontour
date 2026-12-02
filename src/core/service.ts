@@ -2985,7 +2985,12 @@ export class DevContour {
         // Повтор отменённой задачи снимает актёра прежней отмены: следующая
         // отмена (в том числе пришедшая через sync) не унаследует его.
         t.cancelledBy = undefined;
-        engine.retry(id, reset, by);
+        // Удержание gate отказом среды без повтора (`environmentHold`,
+        // harness alpha.66) снимает только повтор ведущего (`by: lead`):
+        // ведущий исправил gate или тест. Повтор ведущего агента без сброса
+        // идёт этим актёром движка; сброс попыток — прежним (`host`), правило
+        // сброса ведущего (`recovery.mode: lead`) в DevContour не включено.
+        engine.retry(id, reset, options.lead && t.environmentHold && !reset ? 'lead' : by);
         const data =
           exhausted && reset
             ? { taskId: id, reset: { spent, reason: reset.reason.trim() } }
