@@ -125,6 +125,11 @@ export async function engineeringEvals(raw: unknown = {}, fixtureAdapter?: Agent
           concurrency: 1,
           maxAttempts: 1,
           runTimeoutMs: options.timeoutMs,
+          // Корпус меряет обе фазы на деле: перенос evidence и ревью кандидата
+          // на интеграцию (умолчание облегчённого режима harness) оставил бы
+          // интеграцию без исполнения gate и без вызова ревьюера, а бюджет
+          // вызовов (3 на случай) — без ревью интеграции.
+          integrationReuse: 'off',
           resourceDatabase: join(root, 'resources.sqlite'),
           roles: Object.fromEntries(
             ['architect', 'backend', 'frontend', 'qa'].map((role) => [
@@ -215,7 +220,9 @@ export async function engineeringEvals(raw: unknown = {}, fixtureAdapter?: Agent
 
         for (const call of usage) runtimeVersions[call.runtime] = call.runtimeVersion;
         const checked = (phase: string) =>
-          run?.evidence.some((e) => e.kind === 'test' && e.phase === phase && e.passed) ?? false;
+          run?.evidence.some(
+            (e) => e.kind === 'test' && e.phase === phase && e.passed && !e.reusedEvidence,
+          ) ?? false;
         results.push({
           caseId: scenario.id,
           repetition,
