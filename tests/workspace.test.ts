@@ -295,8 +295,6 @@ test('Workspace gates cannot change manifest or another component source', async
         boardIds: [b.id],
       });
       const gate = f.c.workspaceGates[0];
-      const lastLog = async () =>
-        readFile(f.store.read().changeSets[0].verifications.at(-1)!.evidence.at(-1)!.log, 'utf8');
       gate.command = [
         process.execPath,
         '-e',
