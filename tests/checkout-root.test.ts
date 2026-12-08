@@ -165,9 +165,13 @@ async function exercise(f: Awaited<ReturnType<typeof embedded>>) {
   assert.deepEqual(worktrees(), [repo]);
   for (const kind of ['worktrees', 'dependencies', 'review-checkouts', 'consumers'])
     assert.equal(existsSync(join(data, kind)), false, `${kind} не в каталоге данных`);
-  // В каталоге состояния проверки на SHA — только её артефакты и логи.
+  // В каталоге состояния проверки на SHA — только её артефакты и логи
+  // (и метка конца прогона, которую harness пишет с 0.1.0-alpha.87).
   for (const id of readdirSync(join(data, 'gates-at')))
-    assert.deepEqual(readdirSync(join(data, 'gates-at', id)), ['artifacts']);
+    assert.deepEqual(
+      readdirSync(join(data, 'gates-at', id)).filter((f) => f !== '.hx-run.end'),
+      ['artifacts'],
+    );
   assert.ok(existsSync(join(choice.root!, 'main')), 'деревья создавались под корнем');
 }
 
