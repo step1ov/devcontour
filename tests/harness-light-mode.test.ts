@@ -8,6 +8,8 @@ import {
   controlStateSchema,
   diagnosisActions,
   executionDigest,
+  gateDigest,
+  MAX_NEUTRAL_FAILURES,
   localSchemas,
   recoveryPolicyOf,
   workStateSchema,
@@ -28,7 +30,7 @@ import {
 import { config, fixture, input } from './helpers.ts';
 import { executionOf } from '../src/harness/execution.ts';
 import { environmentCauseText, stalledRun } from '../src/core/work-status.ts';
-import type { Run } from '../src/core/model.ts';
+import type { Run, Task } from '../src/core/model.ts';
 import { quietActions, workTitles } from '../src/application/attention.ts';
 
 const live = (approvalMode: 'agent' | 'operator') =>
@@ -225,33 +227,116 @@ test('Событие attempt.diagnosed записывает причину у п
   }
 });
 
-test('Удержание gate (environmentHold) снимает повтор ведущего агента, а не повтор человека', () => {
+/**
+ * Доска с упавшей задачей и ждущей второй; упавшая удерживает настоящий gate
+ * политики (`test`, его digest): пока удержание действует, обе не выдаются.
+ */
+function heldBoard(tool = false) {
+  const f = fixture();
+  const board = f.h.createBoard('Held', '', 'main');
+  for (const title of ['Held task', 'Waiting task']) f.h.addTask(board.id, input(title));
+  f.h.approve(board.id);
+  f.h.pause(false);
+  const run = f.h.claim('test')!;
+  f.h.fail(run.id, run.token, 'candidate/test: error', false, 'gate');
+  const repo = policyFromConfig(f.h.config).repositories[0];
+  const gate = repo.gates.find((g) => g.id === 'test')!;
+  const hold = {
+    repositoryId: repo.id,
+    gate: gate.id,
+    digest: gateDigest(gate),
+    runId: run.id,
+    at: new Date().toISOString(),
+    cause: 'gate-definition' as const,
+    ...(tool ? { tool: true as const } : {}),
+  };
+  const held = (fields: Partial<Task> = {}) =>
+    f.store.change('test.held', (s) => {
+      Object.assign(
+        s.tasks.find((x) => x.id === run.taskId)!,
+        { environmentHold: hold, ...fields },
+      );
+    });
+  const current = () => f.store.read().tasks.find((x) => x.id === run.taskId)!;
+  held();
+  assert.equal(f.h.claim('test'), undefined, 'удержание настоящего gate держит выдачу');
+  return { f, id: run.taskId, hold, held, current };
+}
+
+test('Удержание gate (environmentHold) снимает повтор ведущего агента: задачи снова выдаются', () => {
+  const { f, id, current } = heldBoard();
+  try {
+    f.h.retry(id, undefined, 'host', { lead: true });
+    assert.equal(current().environmentHold, undefined);
+    assert.ok(f.h.claim('test'), 'после снятия gate снова выдаётся');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('Повтор ведущего, отклонённый после снятия удержания, снятие сохраняет', () => {
+  const { f, id, held, current } = heldBoard();
+  try {
+    held({ neutralFailures: MAX_NEUTRAL_FAILURES });
+    assert.throws(
+      () => f.h.retry(id, undefined, 'host', { lead: true }),
+      (error: Error) => {
+        assert.match(error.message, /Удержание gate test снято/);
+        assert.match(error.message, new RegExp(`devcontour retry --task ${id} --reset`));
+        assert.doesNotMatch(error.message, /harness retry/);
+        return true;
+      },
+    );
+    assert.equal(current().environmentHold, undefined, 'снятие записано вопреки отказу повтора');
+    assert.equal(current().status, 'failed');
+    // Сброс без удержания идёт прежним актёром и возвращает задачу в очередь.
+    f.h.retry(id, { reason: 'gate fixed' }, 'host', { lead: true });
+    assert.ok(f.h.claim('test'), 'после сброса задачи выдаются');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('Явный повтор оператором задачи, удержавшей gate (GATE_TOOL_MISSING), снимает удержание', () => {
+  const { f, id, current } = heldBoard(true);
+  try {
+    f.h.retry(id, undefined, 'operator');
+    assert.equal(current().environmentHold, undefined);
+    assert.ok(f.h.claim('test'), 'после снятия gate снова выдаётся');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('Повтор оператора со сбросом исчерпанных попыток снимает удержание и сбрасывает попытки', () => {
+  const { f, id, held, current } = heldBoard(true);
+  try {
+    held({ attempt: f.h.config.maxAttempts });
+    const result = f.h.retry(id, { reason: 'tool installed' }, 'operator');
+    assert.deepEqual(result, {
+      taskId: id,
+      reset: { spent: f.h.config.maxAttempts, reason: 'tool installed' },
+    });
+    assert.equal(current().environmentHold, undefined);
+    assert.equal(current().attempt, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('Сброс неисчерпанных попыток не выполняется, и ответ это говорит', () => {
   const f = fixture();
   try {
-    const task = f.h.addTask(f.h.createBoard('Held').id, input('Task'));
-    const hold = {
-      repositoryId: 'main',
-      gate: 'unit',
-      digest: 'a'.repeat(64),
-      runId: 'run-held',
-      at: new Date().toISOString(),
-      cause: 'gate-definition' as const,
-    };
-    const fail = () =>
-      f.store.change('test.held', (s) => {
-        const t = s.tasks.find((x) => x.id === task.id)!;
-        Object.assign(t, { status: 'failed', attempt: 1, failure: 'gate', environmentHold: hold });
-      });
-    fail();
-    f.h.retry(task.id, undefined, 'operator');
-    assert.deepEqual(
-      f.store.read().tasks.find((x) => x.id === task.id)!.environmentHold,
-      hold,
-      'повтор человека удержание не снимает (правило harness)',
-    );
-    fail();
-    f.h.retry(task.id, undefined, 'host', { lead: true });
-    assert.equal(f.store.read().tasks.find((x) => x.id === task.id)!.environmentHold, undefined);
+    const board = f.h.createBoard('Reset', '', 'main');
+    f.h.addTask(board.id, input('Task'));
+    f.h.approve(board.id);
+    f.h.pause(false);
+    const run = f.h.claim('test')!;
+    f.h.fail(run.id, run.token, 'candidate/test: error', false, 'gate');
+    const result = f.h.retry(run.taskId, { reason: 'try again' }, 'operator');
+    assert.equal(result.reset, undefined);
+    assert.match(String(result.note), /Сброс не выполнен: попытки не исчерпаны/);
+    assert.equal(f.store.read().tasks.find((x) => x.id === run.taskId)!.attempt, 1);
   } finally {
     f.cleanup();
   }
