@@ -511,10 +511,14 @@ test('An exhausted attempt budget can be reset, but only deliberately and with a
     assert.equal(f.store.read().runs.length, f.h.config.maxAttempts);
 
     // О сбросе сообщается только когда он случился: после одного сбоя бюджет
-    // не исчерпан, попытка сохраняется, и запись о сбросе была бы неправдой.
+    // не исчерпан, попытка сохраняется, и запись о сбросе была бы неправдой;
+    // ответ говорит, что сброс не выполнен.
     const run = f.h.claim('one')!;
     f.h.fail(run.id, run.token, 'Исполнитель сообщил о незавершённой работе');
-    assert.deepEqual(f.h.retry(t.id, { reason: 'на всякий случай' }), { taskId: t.id });
+    assert.deepEqual(f.h.retry(t.id, { reason: 'на всякий случай' }), {
+      taskId: t.id,
+      note: 'Сброс не выполнен: попытки не исчерпаны, задача повторена без сброса',
+    });
     assert.equal(f.store.read().tasks[0].attempt, 1);
   } finally {
     f.cleanup();
