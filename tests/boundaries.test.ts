@@ -96,83 +96,69 @@ test('devcontour-harness/projections разрешён ровно домену и
   assert.equal((await lint('tests/boundaries.test.ts', projections)).length, 0);
 });
 
-// Ветка feat/harness-a82: harness 0.1.0-alpha.82 ещё не в npm, зависимость —
-// локальный архив (`file:`). Проверка закрепления из registry пропускается
-// только пока это так; после `scripts/pin-harness.mjs` она снова исполняется.
-const localHarness = (
-  JSON.parse(readFileSync('package.json', 'utf8')) as { dependencies: Record<string, string> }
-).dependencies['devcontour-harness']?.startsWith('file:');
-test(
-  'S3.1: harness — точная версия из npm registry, не вложенная в архив и установленная в node_modules',
-  {
-    skip: localHarness
-      ? 'devcontour-harness — локальный архив (file:) до публикации 0.1.0-alpha.82 в npm; вернуть точную версию — scripts/pin-harness.mjs'
-      : false,
-  },
-  async () => {
-    const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as {
-      dependencies: Record<string, string>;
-      bundledDependencies?: string[];
-      bundleDependencies?: string[];
-      peerDependencies?: Record<string, string>;
-    };
-    const version = pkg.dependencies['devcontour-harness'];
-    // Точная версия: установка DevContour не подтягивает непроверенный harness.
-    assert.match(version ?? '', /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/, 'точная версия: ' + version);
-    assert.equal(pkg.bundledDependencies, undefined, 'harness не вкладывается в архив');
-    assert.equal(pkg.bundleDependencies, undefined);
-    assert.equal(pkg.peerDependencies?.['devcontour-harness'], undefined, 'не peer');
-    const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')) as {
-      packages: Record<
-        string,
-        { version?: string; resolved?: string; integrity?: string; inBundle?: boolean }
-      >;
-    };
-    const locked = lock.packages['node_modules/devcontour-harness'];
-    assert.equal(locked?.version, version);
-    assert.equal(
-      locked?.resolved,
-      `https://registry.npmjs.org/devcontour-harness/-/devcontour-harness-${version}.tgz`,
-      'lock: опубликованный пакет из registry',
-    );
-    assert.match(locked?.integrity ?? '', /^sha512-/, 'lock фиксирует integrity');
-    // Запись закрепления называет ту же версию и integrity, что и lock.
-    const record = readFileSync('vendor/harness/README.md', 'utf8')
-      .split('\n')
-      .find((line) => line.startsWith('| ') && line.includes(`\`${locked?.integrity}\``));
-    assert.ok(record, 'vendor/harness/README.md не называет integrity из lock');
-    assert.equal(record.split('|')[1].trim(), version, 'версия в записи закрепления');
-    assert.equal(locked?.inBundle, undefined);
-    // Корневой архив ничего не вкладывает: inBundle у пакетов верхнего уровня
-    // (вложенные внутри чужих пакетов — их собственная поставка).
-    assert.deepEqual(
-      Object.entries(lock.packages)
-        .filter(([path, p]) => p.inBundle && /^node_modules\/(?:@[^/]+\/)?[^/]+$/.test(path))
-        .map(([path]) => path),
-      [],
-      'в lock нет вложенных в архив DevContour пакетов',
-    );
-    // Ни соседнего checkout, ни абсолютных путей, ни ссылки.
-    const manifests =
-      readFileSync('package.json', 'utf8') + readFileSync('package-lock.json', 'utf8');
-    assert.doesNotMatch(manifests, /file:\.\.\/|"\/(?:Users|home|private|tmp)\//);
-    const installed = fileURLToPath(import.meta.resolve('devcontour-harness/package.json'));
-    assert.equal(installed, join(process.cwd(), 'node_modules/devcontour-harness/package.json'));
-    assert.equal(lstatSync(dirname(installed)).isSymbolicLink(), false, 'не npm link');
-    assert.equal(
-      (JSON.parse(readFileSync(installed, 'utf8')) as { version: string }).version,
-      version,
-    );
-    const { harnessVersion } = await import('../src/harness/index.ts');
-    assert.equal(harnessVersion, version);
-    // Общие зависимости — одни и те же точные версии.
-    const harness = JSON.parse(readFileSync(installed, 'utf8')) as {
-      dependencies: Record<string, string>;
-    };
-    for (const [name, range] of Object.entries(harness.dependencies))
-      if (pkg.dependencies[name] !== undefined) assert.equal(pkg.dependencies[name], range, name);
-  },
-);
+test('S3.1: harness — точная версия из npm registry, не вложенная в архив и установленная в node_modules', async () => {
+  const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as {
+    dependencies: Record<string, string>;
+    bundledDependencies?: string[];
+    bundleDependencies?: string[];
+    peerDependencies?: Record<string, string>;
+  };
+  const version = pkg.dependencies['devcontour-harness'];
+  // Точная версия: установка DevContour не подтягивает непроверенный harness.
+  assert.match(version ?? '', /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/, 'точная версия: ' + version);
+  assert.equal(pkg.bundledDependencies, undefined, 'harness не вкладывается в архив');
+  assert.equal(pkg.bundleDependencies, undefined);
+  assert.equal(pkg.peerDependencies?.['devcontour-harness'], undefined, 'не peer');
+  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')) as {
+    packages: Record<
+      string,
+      { version?: string; resolved?: string; integrity?: string; inBundle?: boolean }
+    >;
+  };
+  const locked = lock.packages['node_modules/devcontour-harness'];
+  assert.equal(locked?.version, version);
+  assert.equal(
+    locked?.resolved,
+    `https://registry.npmjs.org/devcontour-harness/-/devcontour-harness-${version}.tgz`,
+    'lock: опубликованный пакет из registry',
+  );
+  assert.match(locked?.integrity ?? '', /^sha512-/, 'lock фиксирует integrity');
+  // Запись закрепления называет ту же версию и integrity, что и lock.
+  const record = readFileSync('vendor/harness/README.md', 'utf8')
+    .split('\n')
+    .find((line) => line.startsWith('| ') && line.includes(`\`${locked?.integrity}\``));
+  assert.ok(record, 'vendor/harness/README.md не называет integrity из lock');
+  assert.equal(record.split('|')[1].trim(), version, 'версия в записи закрепления');
+  assert.equal(locked?.inBundle, undefined);
+  // Корневой архив ничего не вкладывает: inBundle у пакетов верхнего уровня
+  // (вложенные внутри чужих пакетов — их собственная поставка).
+  assert.deepEqual(
+    Object.entries(lock.packages)
+      .filter(([path, p]) => p.inBundle && /^node_modules\/(?:@[^/]+\/)?[^/]+$/.test(path))
+      .map(([path]) => path),
+    [],
+    'в lock нет вложенных в архив DevContour пакетов',
+  );
+  // Ни соседнего checkout, ни абсолютных путей, ни ссылки.
+  const manifests =
+    readFileSync('package.json', 'utf8') + readFileSync('package-lock.json', 'utf8');
+  assert.doesNotMatch(manifests, /file:\.\.\/|"\/(?:Users|home|private|tmp)\//);
+  const installed = fileURLToPath(import.meta.resolve('devcontour-harness/package.json'));
+  assert.equal(installed, join(process.cwd(), 'node_modules/devcontour-harness/package.json'));
+  assert.equal(lstatSync(dirname(installed)).isSymbolicLink(), false, 'не npm link');
+  assert.equal(
+    (JSON.parse(readFileSync(installed, 'utf8')) as { version: string }).version,
+    version,
+  );
+  const { harnessVersion } = await import('../src/harness/index.ts');
+  assert.equal(harnessVersion, version);
+  // Общие зависимости — одни и те же точные версии.
+  const harness = JSON.parse(readFileSync(installed, 'utf8')) as {
+    dependencies: Record<string, string>;
+  };
+  for (const [name, range] of Object.entries(harness.dependencies))
+    if (pkg.dependencies[name] !== undefined) assert.equal(pkg.dependencies[name], range, name);
+});
 
 test('S3.1: в исходниках нет глубоких импортов harness и путей к его checkout', () => {
   const offending: string[] = [];
