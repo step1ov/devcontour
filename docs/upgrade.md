@@ -2047,18 +2047,49 @@ same-vendor-allowed`) само выбирает этому автору ревь
 
 ### 0.4.0-alpha.56
 
-- **Движок devcontour-harness 0.1.0-alpha.82.** Прежде — 0.1.0-alpha.55;
-  alpha.56–alpha.81 входят в неё (пункты alpha.58 — ниже, общие правила
+- **Движок devcontour-harness 0.1.0-alpha.88.** Прежде — 0.1.0-alpha.55;
+  alpha.56–alpha.87 входят в неё (пункты alpha.58 — ниже, общие правила
   движка — `node_modules/devcontour-harness/docs/upgrade.md`, разделы
-  alpha.59–alpha.82). Пока alpha.82 нет в npm, зависимость на ветке —
-  локальный архив (`file:`); перед выпуском она возвращается к точной
-  версии из npm командой `scripts/pin-harness.mjs` (версия, `--commit`,
-  `--archive`). `stateVersion`, `policyVersion`,
+  alpha.59–alpha.88). Зависимость — точная версия из npm, закреплённая
+  `scripts/pin-harness.mjs` (`vendor/harness/README.md` называет integrity
+  и исходный commit). `stateVersion`, `policyVersion`,
   `handoffVersion`, `reportVersion` и `viewVersion` прежние; схемы JSON
   расширены необязательными полями. DevContour не читает `harness view`
-  (`viewRevision` 11), `harness status`, `lead drive`, `review-release` и
-  `release done`: новые поля, исходы и коды выхода этих команд в его
-  ответах не появляются.
+  (`viewRevision` 12), `harness status`, `lead drive`, `agent drive`,
+  `review-release` и `release done`: новые поля, исходы и коды выхода этих
+  команд в его ответах не появляются.
+- **Что из harness alpha.83–alpha.88 видно в DevContour.**
+  - Ревью плана и контракта (`review-plan`, `review-contract`, ревью
+    ответа на вопрос) получает предел задержки первого вызова reviewer
+    (alpha.83): 2 мин + 20 с на каждые начатые 40 КБ запроса, не больше
+    `runTimeoutMs`. Вызов дольше предела останавливается и один раз
+    повторяется новой сессией с полным `runTimeoutMs`; если он успел
+    записать целый ответ, берётся ответ. Такой повтор — отказ окружения:
+    раунд не записан и не засчитан. Поля `planReviewLatencyMs` в
+    конфигурации DevContour нет — действует умолчание движка.
+  - Пропуск покрытых gates (`skipped-covered`, alpha.83) — только у полного
+    прогона harness (`harness gates` без `--gate`, `review-release`).
+    Проверки DevContour (`runGatesAt`: интеграция, покрытие доски, проверка
+    базы, доказательство сценария) исполняют каждый названный gate, как
+    прежде.
+  - Маршрут вопросов исполнителя (alpha.84): вопрос об определении gate и
+    вопрос, рекомендованный вариант которого не меняет поведения, движок
+    отдаёт ведущему только при непустых `leadAnswers.technicalAreas`.
+    DevContour пишет пустой список, поэтому такие вопросы с минимумом
+    `declared` по-прежнему решает владелец в панели.
+  - Наложение controller `AGENTS.controller.v3.md` (alpha.83) DevContour не
+    копирует и не закрепляет.
+  - Уборка брошенных корней controller `/tmp/hx-<хеш>-<uid>` (alpha.83)
+    идёт один раз на процесс при старте исполнения движка — и в процессе
+    DevContour. Убираются
+    только корни с меткой владельца, без живого процесса и с удалённым
+    каталогом состояния (или старше 24 ч); `HARNESS_TEMP_SWEEP=off`
+    выключает уборку. Уборка стеков docker (alpha.85–alpha.87) идёт только
+    в `release done`, `lead drive` и `agent drive` — DevContour их не
+    вызывает.
+  - Поток `agent drive` (alpha.85–alpha.88), `thinFlow: pair` и
+    `release.maxRounds` (alpha.84) к DevContour не относятся: его режим —
+    `light` с потоком `works`.
 - **Облегчённый режим harness — явно.** Политика исполнения DevContour
   пишет `harnessMode: "light"` (решение владельца): исполнитель и gates
   идут на хосте с сетью, Docker и браузером под одной границей — записью
