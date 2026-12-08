@@ -3014,8 +3014,14 @@ export class DevContour {
               retried = true;
             } catch (error) {
               // Отказ повтора после снятия (исчерпание, вопрос исполнителя):
-              // снятие записано в этом кадре; со сбросом повтор идёт дальше.
-              if (task(ht.state, id).environmentHold || !asked) {
+              // снятие записано в этом кадре. Дальше идёт только сброс после
+              // отказа исчерпания; иной отказ (вопрос исполнителя) сообщается
+              // как есть — его текст говорит о снятии, второй вызов его потерял бы.
+              if (
+                task(ht.state, id).environmentHold ||
+                !asked ||
+                !(error instanceof HarnessError && error.code === 'ATTEMPTS_EXHAUSTED')
+              ) {
                 lifted = !task(ht.state, id).environmentHold;
                 throw error;
               }
