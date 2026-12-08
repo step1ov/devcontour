@@ -24,6 +24,8 @@ import { type FailureKind } from './failure.ts';
 import { needsRecheck, taskChecks, taskEvidence, unprovenReason } from './proof.ts';
 import { assertTaskProperties, type CheckDeclaration } from './checks.ts';
 import {
+  HarnessError,
+  MAX_NEUTRAL_FAILURES,
   draftIssues,
   recoveryActions,
   uncoveredGates as harnessUncoveredGates,
@@ -2962,8 +2964,11 @@ export class DevContour {
     options: { lead?: boolean } = {},
   ) {
     const { store, engine } = executionOf(this);
-    return domain(() =>
-      store.host('task.retry', (ht) => {
+    // Отказ повтора, снявшего удержание gate: снятие фиксируется, отказ
+    // сообщается после записи (а не откатывает его вместе с кадром хоста).
+    let refusal: Error | undefined;
+    return domain(() => {
+      const out = store.host('task.retry', (ht) => {
         const t = task(ht.state, id);
         // Продуктовое условие: принятую ревизией задачу повтор не трогает.
         assertNotAccepted(ht.state, t);
@@ -2985,15 +2990,75 @@ export class DevContour {
         // Повтор отменённой задачи снимает актёра прежней отмены: следующая
         // отмена (в том числе пришедшая через sync) не унаследует его.
         t.cancelledBy = undefined;
-        engine.retry(id, reset, by);
-        const data =
-          exhausted && reset
-            ? { taskId: id, reset: { spent, reason: reset.reason.trim() } }
-            : { taskId: id };
+        // Сброс — только исчерпанного бюджета, как прежде: с alpha.60 движок
+        // сбрасывает и неисчерпанные попытки по любой причине, а DevContour
+        // сообщает и журналирует сброс, только когда бюджет был исчерпан.
+        const neutral = (t.neutralFailures ?? 0) >= MAX_NEUTRAL_FAILURES;
+        const asked = exhausted || neutral ? reset : undefined;
+        // Удержание gate отказом среды без повтора (`environmentHold`,
+        // harness alpha.66) движок снимает только повтором актёра `lead`.
+        // Его снимают повтор ведущего агента и явный повтор оператором
+        // задачи, удержавшей gate: человек починил окружение (например,
+        // установил инструмент — GATE_TOOL_MISSING, digest gate прежний).
+        // Снятие — отдельный шаг без сброса; сброс попыток идёт прежним
+        // актёром, правило сброса ведущего (`recovery.mode: lead`) в
+        // DevContour не включено. Отказ после снятия не откатывает снятие.
+        const lifts =
+          !!t.environmentHold && t.status !== 'cancelled' && (options.lead || by === 'operator');
+        let lifted = false;
+        try {
+          let retried = false;
+          if (lifts) {
+            try {
+              engine.retry(id, undefined, 'lead');
+              retried = true;
+            } catch (error) {
+              // Отказ повтора после снятия (исчерпание, вопрос исполнителя):
+              // снятие записано в этом кадре. Дальше идёт только сброс после
+              // отказа исчерпания; иной отказ (вопрос исполнителя) сообщается
+              // как есть — его текст говорит о снятии, второй вызов его потерял бы.
+              if (
+                task(ht.state, id).environmentHold ||
+                !asked ||
+                !(error instanceof HarnessError && error.code === 'ATTEMPTS_EXHAUSTED')
+              ) {
+                lifted = !task(ht.state, id).environmentHold;
+                throw error;
+              }
+            }
+            lifted = true;
+          }
+          if (!retried) engine.retry(id, asked, by);
+        } catch (error) {
+          // Отказ исчерпания (harness alpha.66+) называет команду CLI harness
+          // (`harness retry --work … --reset`); оператор DevContour
+          // повторяет задачу своей командой.
+          const shown =
+            error instanceof HarnessError && error.code === 'ATTEMPTS_EXHAUSTED'
+              ? new HarnessError(
+                  'ATTEMPTS_EXHAUSTED',
+                  error.message.replace(/ — harness retry --work \S+ --reset --reason "…"/, '') +
+                    ` — повторите со сбросом: devcontour retry --task ${id} --reset --reason "…"`,
+                )
+              : error;
+          if (!lifted) throw shown;
+          refusal = shown instanceof Error ? shown : new Error(String(shown));
+          return undefined;
+        }
+        const data = {
+          taskId: id,
+          ...(exhausted && asked ? { reset: { spent, reason: asked.reason.trim() } } : {}),
+          // Сброс неисчерпанных попыток DevContour не выполняет: сказано в ответе.
+          ...(reset && !asked
+            ? { note: 'Сброс не выполнен: попытки не исчерпаны, задача повторена без сброса' }
+            : {}),
+        };
         ht.journal(data);
         return data;
-      }),
-    );
+      });
+      if (refusal) throw refusal;
+      return out!;
+    });
   }
   /** Истечение владения к моменту `at` — решение движка. */
   expire(at?: number) {

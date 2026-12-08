@@ -383,7 +383,7 @@ test('M03 AC02: в DevContour нет общих разделов prompt и св�
     'Available resource IDs',
     'Approved contracts available',
     'User brief',
-    'at most 15',
+    'at most 5',
   ])
     assert.equal(planner.includes(shared), false, shared);
   assert.match(planner, /planningRequest\(/);

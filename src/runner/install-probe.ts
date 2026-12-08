@@ -4,6 +4,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { runCheck } from 'devcontour-harness';
 import type { Config } from '../core/model.ts';
+import { HARNESS_MODE } from '../harness/policy.ts';
 import { command } from './process.ts';
 
 /**
@@ -91,8 +92,10 @@ export async function installProbe(
       }),
     );
     await writeFile(join(base, 'npmrc'), '');
+    // Тот же механизм, что у gates попыток: облегчённый режим harness —
+    // граница записи на хосте, а не песочница ОС.
     const result = await run(
-      { config: { isolation: config.isolation } },
+      { config: { isolation: config.isolation, harnessMode: HARNESS_MODE } },
       {
         argv: [npm, 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund'],
         cwd: app,

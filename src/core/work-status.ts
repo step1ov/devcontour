@@ -6,6 +6,7 @@ import {
   queueStop,
   type ChainRootCode,
 } from 'devcontour-harness/projections';
+import { environmentCauseCatalog } from 'devcontour-harness/contracts';
 import type { AuditEvent, Board, DevContourState, Run, Task } from './model.ts';
 import { heldByInput } from './input-labels.ts';
 
@@ -839,6 +840,29 @@ export function livenessNext(
  */
 export const stalledFailureText =
   'Попытка зависла и остановлена: повтор или правка среды, не кода.';
+
+/**
+ * Попытка остановлена зависанием: прежний класс `stalled` или, с harness
+ * alpha.79, отказ среды (`environment`) с причиной `stalled` — не засчитан,
+ * без паузы очереди. Счёт по одному `failureKind` второй вид пропускал бы.
+ */
+export const stalledRun = (run?: Pick<Run, 'failureKind' | 'diagnosed'>) =>
+  !!run &&
+  (run.failureKind === 'stalled' ||
+    (run.failureKind === 'environment' && run.diagnosed?.cause === 'stalled'));
+
+/**
+ * Причина отказа окружения попытки словами справочника harness
+ * (`environmentCauseCatalog`, alpha.70+): `writer-environment`,
+ * `gate-environment`, `provider-unreachable` и др. Исправления справочника —
+ * команды CLI harness, их DevContour не показывает. Нет причины, `none`,
+ * `other` и зависание (свой текст — `stalledFailureText`) — `undefined`.
+ */
+export function environmentCauseText(run?: Pick<Run, 'environmentCause' | 'diagnosed'>) {
+  const cause = run?.diagnosed?.cause ?? run?.environmentCause;
+  if (!cause || cause === 'none' || cause === 'other' || cause === 'stalled') return undefined;
+  return environmentCauseCatalog[cause]?.meaning;
+}
 
 /**
  * Что делать с задачей, упавшей отказом `stalled`. Правило восстановления

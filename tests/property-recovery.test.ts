@@ -9,7 +9,7 @@ import type { AgentAdapter, AgentRequest } from '../src/runner/adapters.ts';
 import { CheckCorpus } from '../src/core/check-store.ts';
 import { Store } from '../src/core/store.ts';
 import { DevContour } from '../src/core/service.ts';
-import { episodeBasisOf, receiverContext } from '../src/harness/host.ts';
+import { episodeBasisOf, receiverContext, receiverTrees } from '../src/harness/host.ts';
 import { executionOf } from '../src/harness/execution.ts';
 import { resultProblems, runResult } from 'devcontour-harness';
 import {
@@ -312,7 +312,16 @@ test('AC26: in agent mode the server finishes the narrow route without a chat or
         )!;
         const result = runResult(accepted, engine.version);
         assert.ok(result.inputs.corpus, 'результат несёт корпус');
-        assert.deepEqual(resultProblems(result, await receiverContext(f.h, store, t.id)), []);
+        // Деревья своего Git — запись интеграции может быть перенесена из
+        // кандидата (облегчённый режим harness).
+        const trees = await receiverTrees(f.h, result);
+        assert.deepEqual(
+          resultProblems(result, {
+            ...(await receiverContext(f.h, store, t.id)),
+            ...(trees ? { trees } : {}),
+          }),
+          [],
+        );
       } else assert.match(f.calls.prompts.at(-1)!, /Hypothesis: Предметы нулевого веса/);
       // Вызов ведущего учтён в телеметрии.
       const usage = f.h.store.localRecords('usage', 'main');

@@ -614,6 +614,15 @@ export class DevContourExecutionStore implements ExecutionStore {
           ...event,
         });
         frame.drafts.push(structuredClone(event));
+        // Причина отказа попытки (`attempt.diagnosed`, полный перечень
+        // `environmentCauses`) — у попытки DevContour: в `AttemptState` её
+        // нет (там только причины без повтора), а панель называет зависание
+        // (alpha.79: класс environment, причина stalled), недоступность
+        // провайдера и остановку исполнителя средой по ней, а не по тексту.
+        if (event.type === 'attempt.diagnosed' && event.runId) {
+          const run = edit().runs.find((r) => r.id === event.runId);
+          if (run) run.diagnosed = { cause: event.payload.cause, counted: event.payload.counted };
+        }
       },
     };
     // Быстрый путь движка (необязательный метод представления): такт очереди

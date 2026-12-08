@@ -21,8 +21,14 @@ import {
 } from '../core/repositories.ts';
 import { DevContourExecutionStore, harnessVersion } from '../harness/index.ts';
 import { projectionOptions } from '../harness/host.ts';
-import { policyFromConfig, technicalReviewer } from '../harness/policy.ts';
-import { checkoutPath, matchingPaths, standaloneScope } from 'devcontour-harness';
+import { HARNESS_MODE, policyFromConfig, technicalReviewer } from '../harness/policy.ts';
+import {
+  checkoutPath,
+  hostEnvironment,
+  matchingPaths,
+  standaloneScope,
+  whenPaths,
+} from 'devcontour-harness';
 import { isolationSupport } from './isolation.ts';
 import { quickSetupMarks } from './quick.ts';
 import { ATTENTION_NAMESPACE } from '../application/attention.ts';
@@ -106,6 +112,9 @@ export function isInstallStep(command: string[] = []) {
  */
 export async function installNetworkCheck(config: Config): Promise<Check | undefined> {
   if (config.isolation.mode !== 'os') return undefined;
+  // Облегчённый режим harness (alpha.69): gates идут на хосте с сетью —
+  // домены песочницы установку не закрывают.
+  if (hostEnvironment({ harnessMode: HARNESS_MODE })) return undefined;
   const allowed = new Set(config.isolation.domains);
   const missing = new Set<string>();
   const installs: string[] = [];
@@ -226,7 +235,8 @@ export function gateTimeoutCheck(
  * gate исполняется независимо от путей.
  */
 export async function gateWhenChecks(config: Config): Promise<Check[]> {
-  const repos = repositories(config).filter((r) => r.gates.some((g) => g.when));
+  // `when.always` (harness alpha.71) — gate без условия: путей сверять нечего.
+  const repos = repositories(config).filter((r) => r.gates.some((g) => whenPaths(g)));
   if (!repos.length) return [];
   let policyProblem: string | undefined;
   try {
@@ -236,7 +246,10 @@ export async function gateWhenChecks(config: Config): Promise<Check[]> {
   }
   const checks: Check[] = [];
   for (const repo of repos) {
-    const conditional = repo.gates.filter((g) => g.when);
+    const conditional = repo.gates.flatMap((g) => {
+      const paths = whenPaths(g);
+      return paths ? [{ id: g.id, paths }] : [];
+    });
     const id = `gates:when:${repo.id}`;
     if (policyProblem) {
       checks.push({
@@ -254,12 +267,10 @@ export async function gateWhenChecks(config: Config): Promise<Check[]> {
     }
     const unmatched = files
       ? conditional.flatMap((g) =>
-          g
-            .when!.paths.filter((p) => !matchingPaths([p], files).length)
-            .map((p) => `${g.id}: ${p}`),
+          g.paths.filter((p) => !matchingPaths([p], files).length).map((p) => `${g.id}: ${p}`),
         )
       : [];
-    const listed = conditional.map((g) => `${g.id} (${g.when!.paths.join(', ')})`).join('; ');
+    const listed = conditional.map((g) => `${g.id} (${g.paths.join(', ')})`).join('; ');
     const always =
       'Gate исполняется независимо от путей, если нет его зелёного SHA под тем же основанием, diff неполон или пуст, затронуты protectedPaths, .harness/, манифесты, lockfiles, файлы версий инструментов или пути из команды gate, gate нужен доказательству требования или свойства задачи либо он — предпосылка исполняемого gate.';
     checks.push({
@@ -858,7 +869,12 @@ export async function doctor(
     const support = isolationSupport();
     if (!support.ok) throw new Error(support.detail + '. Или явно задайте isolation.mode: none');
     return (
-      'Проверки, исполнитель и ревьюер — в песочнице ОС' +
+      // Облегчённый режим harness (alpha.69): исполнитель и gates — на хосте
+      // с сетью и Docker под границей записи (тот же механизм ОС), ревьюер —
+      // в песочнице ОС.
+      (hostEnvironment({ harnessMode: HARNESS_MODE })
+        ? 'Облегчённый режим harness: исполнитель и проверки — на хосте с сетью, запись только в своё дерево попытки, временный каталог и кеши; ревьюер — в песочнице ОС'
+        : 'Проверки, исполнитель и ревьюер — в песочнице ОС') +
       (support.detail ? `; ${support.detail}` : '')
     );
   });

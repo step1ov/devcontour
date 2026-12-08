@@ -5,6 +5,7 @@ import {
   gateBasis,
   gateDecisions,
   runGatesAt,
+  whenPaths,
   type ChangedPaths,
   type EvidenceRecord,
   type GateApplicability,
@@ -152,7 +153,7 @@ async function basePlan(
     policyRepo.gates.map((g) => [g.id, gateBasis(policy, policyRepo, g, context.harness)]),
   );
   const full: BasePlan = { run: all, carried: [], evidence: [], basis, providers };
-  if (!policyRepo.gates.some((g) => g.when)) return full;
+  if (!policyRepo.gates.some((g) => whenPaths(g))) return full;
   const history = Object.values(h.store.localRecords<BaseCheck>(BASE_CHECK, repositoryId)).sort(
     (a, b) => b.at.localeCompare(a.at),
   );
@@ -188,7 +189,7 @@ async function basePlan(
   const diffs = new Map<string, Promise<ChangedPaths>>();
   const changed = new Map<string, ChangedPaths>();
   for (const g of policyRepo.gates) {
-    if (!g.when || source.basis?.[g.id] !== basis[g.id] || failedSince.has(g.id)) continue;
+    if (!whenPaths(g) || source.basis?.[g.id] !== basis[g.id] || failedSince.has(g.id)) continue;
     const own = source.evidence.filter((e) => e.gate === g.id);
     // Только исполненный PASS gate (не потребителя) на одном SHA, не старше
     // предела: неприменимость не переносится.

@@ -352,10 +352,15 @@ test('inputPolicy bounds 1..11; absent leaves the policy and config digest as be
       () => (write({ inputPolicy: { threshold: 5, extra: 1 } }), loadConfig(path)),
       /inputPolicy/,
     );
-    // В режиме operator правила ответов ведущего нет: без inputPolicy
-    // политика harness поля не получает.
+    // В режиме operator ведущий на блокирующие вопросы не отвечает: явный
+    // отказ (облегчённый режим harness без поля отдал бы ему технические),
+    // порог по умолчанию.
     write({ approvalMode: 'operator' });
-    assert.equal('inputPolicy' in policyFromConfig(loadConfig(path)), false);
+    assert.deepEqual(policyFromConfig(loadConfig(path)).inputPolicy, {
+      threshold: 7,
+      criticalPaths: [],
+      leadAnswers: { technical: false },
+    });
     // В режиме agent ведущий решает технические вопросы (leadAnswers):
     // порог по умолчанию, digest исполнения прежний.
     write({});
@@ -364,14 +369,14 @@ test('inputPolicy bounds 1..11; absent leaves the policy and config digest as be
     assert.deepEqual(policyFromConfig(plain).inputPolicy, {
       threshold: 7,
       criticalPaths: [],
-      leadAnswers: { maxSeverity: 9, technical: true },
+      leadAnswers: { maxSeverity: 9, technical: true, technicalAreas: [] },
     });
     write({ inputPolicy: { threshold: 11 } });
     const autonomous = loadConfig(path);
     assert.deepEqual(policyFromConfig(autonomous).inputPolicy, {
       threshold: 11,
       criticalPaths: [],
-      leadAnswers: { maxSeverity: 9, technical: true },
+      leadAnswers: { maxSeverity: 9, technical: true, technicalAreas: [] },
     });
     assert.equal(
       executionDigest(policyFromConfig(autonomous)),

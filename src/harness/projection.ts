@@ -203,7 +203,7 @@ export function orderOf(task: Task, options?: ProjectionOptions): WorkOrder {
 }
 
 /** Поля исполнения задачи — те же имена и формы, что у `WorkState`. */
-const workFields = [
+export const workFields = [
   'status',
   'attempt',
   'activeRunId',
@@ -221,6 +221,16 @@ const workFields = [
   'recovery',
   'recoveryHistory',
   'neutralFailures',
+  // Поля движка 0.1.0-alpha.60–alpha.81: без них запись задачи стирала бы
+  // их при каждом изменении (решения ревью кода, доработка, разборы
+  // ведущего, предложения, удержание gate, недоступность провайдера).
+  'providerUnreachable',
+  'codeReviewDecisions',
+  'rework',
+  'leadRecovery',
+  'proposals',
+  'research',
+  'environmentHold',
 ] as const;
 
 export function workOf(state: DevContourState, task: Task, options?: ProjectionOptions): WorkState {
@@ -482,6 +492,7 @@ export function controlOf(state: DevContourState): ControlState {
       waits: state.waits,
       appliedPolicy: state.appliedConfig,
       reconfigure: state.reconfigure,
+      pausedBy: state.pausedBy,
     }),
     'Управление очередью',
   );
@@ -493,7 +504,15 @@ export function setControl(state: DevContourState, control: ControlState) {
   target.paused = next.paused;
   assign(
     target,
-    ['pauseReason', 'pausedAt', 'pauseOperation', 'pauseFailures', 'waits', 'reconfigure'],
+    [
+      'pauseReason',
+      'pausedAt',
+      'pauseOperation',
+      'pauseFailures',
+      'waits',
+      'reconfigure',
+      'pausedBy',
+    ],
     next,
   );
   // Диапазон переноса живёт, пока стоит его ожидание base-check: снятие
@@ -622,6 +641,22 @@ export const hostNamespace: Record<Exclude<LocalNamespace, 'reproductions'>, str
   'input-requests': 'input-requests',
   // Сбросы предела совместных проверок набора (решение оператора).
   'joint-budget-resets': 'joint-budget-resets',
+  // Записи ведущего и выпуска harness (alpha.66–alpha.79): их пишут команды
+  // CLI harness (`lead begin|note`, `lead outline`, `release done`,
+  // `review-release`, `harness gates`, поток solo), которые DevContour не
+  // вызывает; движок читает их при регистрации графа и приёмке. Журнал
+  // ведущего harness — не `lead`: это имя у DevContour занято заданиями
+  // ведущего (`workflow-jobs`).
+  lead: 'harness-lead',
+  'release-outline': 'release-outline',
+  'work-seen': 'work-seen',
+  'release-base': 'release-base',
+  'release-brief': 'release-brief',
+  'run-start': 'run-start',
+  'process-list': 'process-list',
+  'gates-runs': 'gates-runs',
+  'solo-thread': 'solo-thread',
+  'round-epochs': 'round-epochs',
 };
 
 /** Учёт вызова: `taskId` ↔ `workId`, `boardId` ↔ `groupId`, `taskIds` ↔ `workIds`. */

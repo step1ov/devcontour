@@ -7,8 +7,9 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AttentionService } from '../src/application/attention.ts';
+import { inputPolicyOf, leadAnswerBasis, type InputRequest } from 'devcontour-harness';
 import { executionOf } from '../src/harness/execution.ts';
-import { policyFromConfig } from '../src/harness/policy.ts';
+import { LEAD_ANSWERS, leadDecides, policyFromConfig } from '../src/harness/policy.ts';
 import { byKey } from './attention-fixture.ts';
 import { controlled, inputDemos, inputFixture, untilQuestion } from './input-fixture.ts';
 
@@ -51,9 +52,13 @@ test('agent mode: the lead decides a technical question only with a reason; the 
   const { f, requestId } = await asked(undefined);
   try {
     // Политика процесса несёт разрешение: без него движок отказал бы сам.
+    // `technicalAreas: []` — прежнее правило и в облегчённом режиме harness:
+    // технический вопрос с минимумом — владельцу (без поля alpha.72/74
+    // отдали бы ведущему области internal и migration).
     assert.deepEqual(policyFromConfig(f.h.config).inputPolicy?.leadAnswers, {
       maxSeverity: 9,
       technical: true,
+      technicalAreas: [],
     });
     const shown = f.service.show({ requestId }) as unknown as Shown;
     assert.equal(shown.question.impact, 'technical');
@@ -144,10 +149,51 @@ test('agent mode: a user-visible question goes to the owner; the lead is refused
   }
 });
 
-test('operator mode: no lead rule in the policy; even a technical question is the owner one', async () => {
+test('agent mode: a technical question about a gate definition or acceptance stays with the owner (empty technicalAreas)', () => {
+  // harness alpha.84 отдаёт ведущему технический вопрос об определении gate
+  // (поле `gate`) и вопрос, рекомендованный вариант которого не меняет
+  // поведения, — только при непустых `technicalAreas`. У DevContour список
+  // пуст: оба вопроса с минимумом `declared` по-прежнему у владельца.
+  const question = (gate: string | undefined, forUser: string) =>
+    ({
+      kind: 'question',
+      blocking: true,
+      effectiveSeverity: 6,
+      floors: ['declared'],
+      ...(gate ? { gate } : {}),
+      question: {
+        impact: 'technical',
+        affects: ['acceptance'],
+        recommended: 'keep',
+        options: [
+          { id: 'keep', label: 'Keep the gate', forUser },
+          { id: 'drop', label: 'Drop the gate' },
+        ],
+      },
+    }) as unknown as InputRequest;
+  const byGate = question('test', 'Tests run as before.');
+  const unchanged = question(undefined, 'Nothing changes for users.');
+  for (const r of [byGate, unchanged]) {
+    assert.equal(leadDecides({ approvalMode: 'agent' }, r), false);
+    assert.equal(leadAnswerBasis(r, { leadAnswers: LEAD_ANSWERS }), null);
+    // С областями ведущего движок отдал бы вопрос ведущему: правило живое.
+    assert.equal(
+      leadAnswerBasis(r, { leadAnswers: { ...LEAD_ANSWERS, technicalAreas: ['internal'] } }),
+      'technical',
+    );
+  }
+});
+
+test('operator mode: an explicit refusal in the policy; even a technical question is the owner one', async () => {
   const { f, requestId } = await asked('technical', 'operator');
   try {
-    assert.equal(policyFromConfig(f.h.config).inputPolicy, undefined);
+    // Облегчённый режим harness без правила отдал бы технические вопросы
+    // ведущему (alpha.72): DevContour пишет явный отказ.
+    const policy = policyFromConfig(f.h.config);
+    assert.equal(policy.harnessMode, 'light');
+    assert.deepEqual(policy.inputPolicy?.leadAnswers, { technical: false });
+    assert.equal(inputPolicyOf({ ...policy, inputPolicy: undefined }).leadAnswers?.technical, true);
+    assert.equal(inputPolicyOf(policy).leadAnswers?.technical, false);
     const shown = f.service.show({ requestId }) as unknown as Shown;
     assert.equal(shown.actor, 'operator');
     const input = { requestId, ...answer, reason: 'technical', expectedVersion: shown.version };

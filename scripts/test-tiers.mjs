@@ -328,7 +328,7 @@ export const slowTests = {
   ],
   'runner-sandbox': [
     'Проверка не оставляет процессов — ни по таймауту, ни при',
-    'Проверка исполняется в песочнице: полезное работает,',
+    'Проверка под границей записи облегчённого режима: полезное работает,',
   ],
   'shutdown-abort': ['Shutdown aborts a host adapter wrapped by fromAgentAdapter and requeues its'],
   workspace: [

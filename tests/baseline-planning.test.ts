@@ -100,7 +100,8 @@ test('Baseline planner: request is read-only planning with declared roles, gates
       prompt,
       /\n\nHost instructions:\nYou are a product planner\.\n\n[^]*\n\nUser brief:\n/,
     );
-    assert.match(prompt, /at most 15 tasks/);
+    // Рекомендуемое число работ harness (alpha.71): 5, по сценарию пользователя.
+    assert.match(prompt, /at most 5 tasks/);
     assert.match(
       prompt,
       /Do not edit files, run implementation agents, commit, or mark tasks done/,

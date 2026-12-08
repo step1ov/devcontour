@@ -8,6 +8,7 @@ import { Activity, Phases, elapsed, engine } from './Workers.tsx';
 import {
   activityText,
   chainBlockers,
+  environmentCauseText,
   livenessText,
   operationNames,
   type LivenessSubject,
@@ -455,6 +456,12 @@ const stageNames: Record<string, string> = {
   'integration-test': 'проверки интеграции',
   'integration-generate': 'генерация интеграции',
   'integration-review': 'ревью интеграции',
+  // Стадии движка harness 0.1.0-alpha.59–alpha.80.
+  prepare: 'подготовка зависимостей',
+  'integration-prepare': 'подготовка зависимостей интеграции',
+  'dependency-store': 'хранилище зависимостей',
+  'cleanup-leftovers': 'уборка остатков окружения',
+  'integration-gate-config-changed': 'проверки с изменённой конфигурацией',
 };
 const outcomeNames: Record<Run['status'], string> = {
   active: 'идёт',
@@ -530,6 +537,14 @@ function Attempt({ run, number, reset }: { run: TimelineRun; number: number; res
       {run.error && (
         <p className="text-destructive m-0 text-xs [overflow-wrap:anywhere]">
           {run.error.slice(0, 300)}
+        </p>
+      )}
+      {environmentCauseText(run) && (
+        <p
+          className="text-muted-foreground m-0 text-xs"
+          data-environment-cause={run.diagnosed?.cause ?? run.environmentCause}
+        >
+          Причина среды: {environmentCauseText(run)}
         </p>
       )}
       <WriterDecisions items={run.assumptions} />

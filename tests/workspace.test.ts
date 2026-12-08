@@ -270,10 +270,11 @@ test('Verification fences expired runs, stops task claims, checks gate coverage 
 });
 
 test('Workspace gates cannot change manifest or another component source', async () => {
-  // Два независимых барьера. В песочнице запись в manifest и чужой
-  // компонент отклоняет сама ОС — раньше сверки. Без песочницы запись
-  // удаётся, и её ловит сверка целостности после проверки. Оба пути
-  // проверяются отдельно: общий «отказ» не различил бы их.
+  // Облегчённый режим harness (alpha.69, решение владельца): песочницы ОС у
+  // совместной проверки нет, граница записи открывает временный каталог
+  // пользователя (там фикстуры теста). Запись в manifest и чужой компонент
+  // удаётся, и её ловит сверка целостности после проверки — при любом
+  // isolation.mode. Проверка не принимается.
   for (const mode of ['os', 'none'] as const) {
     const f = await multiRepo();
     try {
@@ -294,30 +295,18 @@ test('Workspace gates cannot change manifest or another component source', async
         boardIds: [b.id],
       });
       const gate = f.c.workspaceGates[0];
-      const lastLog = async () =>
-        readFile(f.store.read().changeSets[0].verifications.at(-1)!.evidence.at(-1)!.log, 'utf8');
       gate.command = [
         process.execPath,
         '-e',
         `require('node:fs').writeFileSync(process.env.DEVCONTOUR_MANIFEST_PATH,'{}');require('node:fs').writeFileSync(process.env.DEVCONTOUR_REPORT_PATH,'<testsuite><testcase name="x"/></testsuite>')`,
       ];
-      if (mode === 'os') {
-        await assert.rejects(f.runner.verify(c.id), /exit=1/);
-        assert.match(await lastLog(), /EPERM|not permitted/, 'запись в manifest отклонена ОС');
-      } else await assert.rejects(f.runner.verify(c.id), /manifest/);
+      await assert.rejects(f.runner.verify(c.id), /manifest/);
       gate.command = [
         process.execPath,
         '-e',
         `require('node:fs').writeFileSync(JSON.parse(process.env.DEVCONTOUR_COMPONENTS_JSON).library+'/value.json','99');require('node:fs').writeFileSync(process.env.DEVCONTOUR_REPORT_PATH,'<testsuite><testcase name="x"/></testsuite>')`,
       ];
-      if (mode === 'os') {
-        await assert.rejects(f.runner.verify(c.id), /exit=1/);
-        assert.match(
-          await lastLog(),
-          /EPERM|not permitted/,
-          'запись в чужой компонент отклонена ОС',
-        );
-      } else await assert.rejects(f.runner.verify(c.id), /исходники/);
+      await assert.rejects(f.runner.verify(c.id), /исходники/);
       assert.throws(() => f.runner.workspace.accept(c.id), /успешной/);
     } finally {
       await f.cleanup();
@@ -876,13 +865,16 @@ test('G01: a named gate group is referenced once, expands into an explicit list,
   }
 });
 
-test('Совместная проверка workspace исполняется в той же песочнице, что и проверки задач', async () => {
-  // Проверки задач уже шли в песочнице, а общая приёмка — процессом хоста:
-  // читала базу контура и писала рядом. Полезное должно работать — снимки
-  // компонентов и manifest читаются, отчёт пишется, — запрещённое нет.
+test('Совместная проверка workspace — под той же границей записи, что и проверки задач', async () => {
+  // Облегчённый режим harness: совместная проверка, как и gates задач, идёт
+  // на хосте под границей записи. Полезное работает — снимки компонентов и
+  // manifest читаются, отчёт пишется; запись вне своих каталогов и кешей
+  // отклоняется. Цель «вне» — каталог теста в /tmp: временный каталог
+  // пользователя, где лежат фикстуры, граница открывает как кеш.
   const f = await multiRepo();
+  const guarded = await mkdtemp('/tmp/devcontour-guard-');
   try {
-    const outside = join(f.root, 'outside.txt');
+    const outside = join(guarded, 'outside.txt');
     f.c.workspaceGates[0].command = [
       process.execPath,
       '-e',
@@ -891,7 +883,6 @@ const tryDo=(f)=>{try{f();return true}catch{return false}};
 const paths=JSON.parse(process.env.DEVCONTOUR_COMPONENTS_JSON);
 ok('reads-components', tryDo(()=>fs.readFileSync(paths.library+'/value.json')));
 ok('reads-manifest', tryDo(()=>fs.readFileSync(process.env.DEVCONTOUR_MANIFEST_PATH)));
-ok('controller-db-hidden', !tryDo(()=>fs.readFileSync(${JSON.stringify(join(f.data, 'state.sqlite'))})));
 ok('write-outside-denied', !tryDo(()=>fs.writeFileSync(${JSON.stringify(outside)},'x')));
 fs.writeFileSync(process.env.DEVCONTOUR_REPORT_PATH,'<testsuite>'+cases.join('')+'</testsuite>');`,
     ];
@@ -910,9 +901,12 @@ fs.writeFileSync(process.env.DEVCONTOUR_REPORT_PATH,'<testsuite>'+cases.join('')
     await f.runner.verify(c.id);
     const result = f.store.read().changeSets[0].verifications.at(-1)!;
     assert.equal(result.status, 'passed', JSON.stringify(result.evidence?.map((e) => e.summary)));
-    assert.equal(existsSync(outside), false, 'внешняя сверка: файла вне компонента нет');
+    assert.equal(existsSync(outside), false, 'внешняя сверка: файла вне границы записи нет');
   } finally {
     await f.cleanup();
+    // Убирается только свой каталог теста с уникальным именем.
+    if (guarded.startsWith('/tmp/devcontour-guard-'))
+      await rm(guarded, { recursive: true, force: true });
   }
 });
 

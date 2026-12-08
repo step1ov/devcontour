@@ -108,8 +108,10 @@ import {
   chainBlockers,
   livenessNext,
   livenessText,
+  environmentCauseText,
   stalledFailureNext,
   stalledFailureText,
+  stalledRun,
 } from '../core/work-status.ts';
 import {
   kanbanColumnOf,
@@ -299,9 +301,9 @@ function TaskLive({
           ? 'Ответ ревьюера нарушил протокол ревью, код не оценён: '
           : ''}
         {/* Зависание — не замечание к коду: повтор или правка среды. */}
-        {run?.failureKind === 'stalled' && !/завис/i.test(task.failure)
-          ? stalledFailureText + ' '
-          : ''}
+        {stalledRun(run) && !/завис/i.test(task.failure) ? stalledFailureText + ' ' : ''}
+        {/* Причина отказа окружения — словами справочника harness. */}
+        {environmentCauseText(run) ? environmentCauseText(run) + ' ' : ''}
         {task.failure}
         {/* Бюджетная остановка: суммы — оценка, общий бюджет — за всё время
             workspace, и что делать — поднять предел или, у неопределённого
@@ -1621,14 +1623,14 @@ export function App() {
   const taskActive = !!task && data.runs.some((r) => r.taskId === task.id && r.status === 'active');
   // Отказ `stalled` выбранной задачи: правило восстановления уже повторяет
   // такую попытку один раз, поэтому вторая зависшая подряд — дело среды.
-  const stalledFailure = task?.status === 'failed' && latestRun?.failureKind === 'stalled';
+  const stalledFailure = task?.status === 'failed' && stalledRun(latestRun);
   // Подряд идущие зависшие отказы с конца истории (страница — новые сначала):
   // давний зависший отказ между другими исходами повтором не считается.
   const stalledRepeated =
     (() => {
       let n = 0;
       for (const r of full?.runs.items ?? []) {
-        if (r.failureKind !== 'stalled') break;
+        if (!stalledRun(r)) break;
         n++;
       }
       return n;

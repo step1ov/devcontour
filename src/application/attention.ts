@@ -1365,7 +1365,7 @@ const waitSource: AttentionSourceRule = {
 };
 
 /** Действия диагноза, которые не требуют человека или ведущего здесь. */
-const quietActions = new Set([
+export const quietActions = new Set([
   'none',
   'wait',
   'resume-queue',
@@ -1374,8 +1374,10 @@ const quietActions = new Set([
   'answer-input',
   'apply-input',
 ]);
-const workTitles: Record<string, (title: string) => string> = {
+export const workTitles: Record<string, (title: string) => string> = {
   'diagnose-failure': (t) => `Задача «${t}» не прошла`,
+  // Разбор ведущего до следующей попытки (harness alpha.66, правило lead).
+  diagnose: (t) => `Задача «${t}» ждёт разбора отказов`,
   retry: (t) => `Задачу «${t}» нужно повторить`,
   'reset-attempts': (t) => `Попытки задачи «${t}» исчерпаны`,
   'replan-dependents': (t) => `Отменённая задача «${t}» держит зависимые`,

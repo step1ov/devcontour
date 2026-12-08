@@ -98,6 +98,8 @@ export type PanelRun = Pick<
   | 'blocked'
   | 'reusedFrom'
   | 'failureKind'
+  | 'environmentCause'
+  | 'diagnosed'
   | 'interrupted'
 > & {
   error?: string;
@@ -138,6 +140,8 @@ function runLine(run: Run, boardId: string | undefined, now: number): PanelRun {
     blocked: run.blocked,
     reusedFrom: run.reusedFrom,
     failureKind: run.failureKind,
+    ...(run.environmentCause ? { environmentCause: run.environmentCause } : {}),
+    ...(run.diagnosed ? { diagnosed: run.diagnosed } : {}),
     ...(run.interrupted ? { interrupted: run.interrupted } : {}),
     ...(run.input ? { input: { requestId: run.input.requestId } } : {}),
     error: short(run.error),

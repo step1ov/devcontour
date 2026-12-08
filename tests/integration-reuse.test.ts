@@ -158,9 +158,10 @@ writeFileSync(process.env.DEVCONTOUR_REPORT_PATH, '<testsuite><testcase name="un
 
 /**
  * Реальный Git: компонент с gate `unit` в файле компонента, задача роли admin
- * правит данные. `reuse` — `integrationReuse` в config.json workspace.
+ * правит данные. `reuse` — `integrationReuse` в config.json workspace; нет —
+ * поле не задано (облегчённый режим harness переносит записи сам).
  */
-async function reuseFixture(reuse: boolean) {
+async function reuseFixture(reuse?: 'identical-tree' | 'off') {
   const seed = await demos.acquire();
   const { root } = seed;
   const configPath = join(root, 'config.json');
@@ -196,7 +197,7 @@ async function reuseFixture(reuse: boolean) {
         gates,
         repositories: [{ id: 'main', path: repo, configFile: 'devcontour.component.json' }],
         // Поле workspace — верхний уровень config.json, как runTimeoutMs.
-        ...(reuse ? { integrationReuse: 'identical-tree' } : {}),
+        ...(reuse ? { integrationReuse: reuse } : {}),
       },
       null,
       2,
@@ -280,7 +281,7 @@ async function reuseFixture(reuse: boolean) {
 }
 
 test('Реальный Git: integrationReuse при неподвижном target — gate интеграции взят из кандидата, получатель DevContour принимает результат', async () => {
-  const f = await reuseFixture(true);
+  const f = await reuseFixture('identical-tree');
   try {
     const integration = f.run.evidence.filter(
       (e) => e.kind === 'test' && e.phase === 'integration' && e.gate === 'unit',
@@ -340,7 +341,7 @@ test('Реальный Git: integrationReuse при неподвижном targe
 });
 
 test('Получатель отклоняет запись, взятую из кандидата, без деревьев, при несовпавших деревьях и под политикой без integrationReuse', async () => {
-  const f = await reuseFixture(true);
+  const f = await reuseFixture('identical-tree');
   try {
     const context = await receiverContext(f.h, f.execution, f.result.workOrderId);
     const trees = (await receiverTrees(f.h, f.result))!;
@@ -353,9 +354,24 @@ test('Получатель отклоняет запись, взятую из к
       );
     reject(resultProblems(f.result, context));
     reject(resultProblems(f.result, { ...context, trees: { ...trees, result: 'f'.repeat(40) } }));
-    const without = { ...context.policy };
-    delete without.integrationReuse;
-    reject(resultProblems(f.result, { ...context, policy: without, trees }));
+    // Перенос выключен у получателя явно. Без поля и без режима (получатель
+    // не знает, облегчённый ли он) — тоже отказ; с явным облегчённым режимом
+    // DevContour без поля — перенос (harness alpha.71).
+    reject(
+      resultProblems(f.result, {
+        ...context,
+        policy: { ...context.policy, integrationReuse: 'off' },
+        trees,
+      }),
+    );
+    const unknownMode = { ...context.policy };
+    delete unknownMode.integrationReuse;
+    delete unknownMode.harnessMode;
+    reject(resultProblems(f.result, { ...context, policy: unknownMode, trees }));
+    const lightDefault = { ...context.policy };
+    delete lightDefault.integrationReuse;
+    assert.equal(lightDefault.harnessMode, 'light');
+    assert.deepEqual(resultProblems(f.result, { ...context, policy: lightDefault, trees }), []);
     // Подменённое дерево записи: деревья получателя ему не равны.
     const forged = structuredClone(f.result);
     for (const e of forged.evidence)
@@ -371,10 +387,29 @@ test('Получатель отклоняет запись, взятую из к
   }
 });
 
-test('Реальный Git: без integrationReuse gate интеграции исполняется, записей reusedEvidence нет', async () => {
-  const f = await reuseFixture(false);
+test('Реальный Git: облегчённый режим без integrationReuse — gate интеграции взят из кандидата, получатель DevContour принимает результат', async () => {
+  const f = await reuseFixture();
   try {
-    assert.equal('integrationReuse' in policyFromConfig(f.h.config), false);
+    const policy = policyFromConfig(f.h.config);
+    assert.equal('integrationReuse' in policy, false);
+    assert.equal(policy.harnessMode, 'light');
+    assert.ok(
+      f.run.evidence.some((e) => e.reusedEvidence),
+      'перенос — умолчание облегчённого режима при объявленной поддержке хоста',
+    );
+    const trees = await receiverTrees(f.h, f.result);
+    assert.ok(trees, 'Git получателя вычисляет деревья');
+    const sink = devcontourResultSink(f.h, f.execution);
+    assert.equal((await sink.deliver({ key: 'k1', result: f.result })).status, 'delivered');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('Реальный Git: integrationReuse: off — gate интеграции исполняется, записей reusedEvidence нет', async () => {
+  const f = await reuseFixture('off');
+  try {
+    assert.equal(policyFromConfig(f.h.config).integrationReuse, 'off');
     assert.equal(
       f.run.evidence.some((e) => e.reusedEvidence),
       false,
@@ -393,7 +428,7 @@ test('Реальный Git: без integrationReuse gate интеграции и
 });
 
 test('Receipt Git sync переносит отметку «взято из кандидата» сведением: получатель сверяет дерево result SHA, harness её не видит', async () => {
-  const f = await reuseFixture(true);
+  const f = await reuseFixture('identical-tree');
   try {
     const s = f.store.read();
     const task = s.tasks.find((t) => t.id === f.run.taskId)!;
@@ -440,8 +475,8 @@ test('Receipt Git sync переносит отметку «взято из ка�
   }
 });
 
-test('Receipt без integrationReuse отметки не несёт', async () => {
-  const f = await reuseFixture(false);
+test('Receipt при integrationReuse: off отметки не несёт', async () => {
+  const f = await reuseFixture('off');
   try {
     const s = f.store.read();
     const task = s.tasks.find((t) => t.id === f.run.taskId)!;

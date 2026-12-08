@@ -13,29 +13,30 @@ import { runCheck } from 'devcontour-harness';
 import { fixture, reapprove } from './helpers.ts';
 import { runtimeFixture } from './runner-fixture.ts';
 
-test('Проверка исполняется в песочнице: полезное работает, запрещённое отклоняется', async () => {
-  // Прежде проверка шла обычным процессом хоста: читала базу контура,
-  // писала рядом с worktree и ходила в сеть, а сверка HEAD и отслеживаемых
-  // файлов после неё этого не видела. Сама проверка записывает в отчёт, что
-  // удалось; внешняя сверка ниже не доверяет её словам.
+test('Проверка под границей записи облегчённого режима: полезное работает, запись вне своих каталогов отклоняется', async () => {
+  // Облегчённый режим harness (alpha.69, решение владельца): gate идёт на
+  // хосте с сетью; одна граница — запись только в своё дерево попытки, свой
+  // временный каталог и кеши инструментов (на macOS среди них временный
+  // каталог пользователя, где лежат фикстуры тестов). Цель «вне» поэтому —
+  // каталог теста в /tmp: ни дерево попытки, ни кеш. Сама проверка
+  // записывает в отчёт, что удалось; внешняя сверка ниже не доверяет её словам.
   const f = await runtimeFixture();
+  const guarded = await mkdtemp('/tmp/devcontour-guard-');
   try {
-    const outside = join(f.root, 'outside-write.txt');
+    const outside = join(guarded, 'outside-write.txt');
     const script = `
-const fs=require('fs'),net=require('net'),https=require('https'),path=require('path');
+const fs=require('fs'),net=require('net'),path=require('path');
 const cases=[];const ok=(id,v)=>cases.push('<testcase name="'+id+'">'+(v?'':'<failure message="'+id+'"/>')+'</testcase>');
 const tryDo=(f)=>{try{f();return true}catch{return false}};
 ok('reads-own-worktree', tryDo(()=>fs.readdirSync('.')));
+ok('writes-own-worktree', tryDo(()=>fs.writeFileSync('own-write.txt','x')));
 ok('writes-scratch', tryDo(()=>fs.writeFileSync(path.join(process.env.TMPDIR,'t'),'x')));
-ok('controller-db-hidden', !tryDo(()=>fs.readFileSync(${JSON.stringify(join(f.root, 'state.sqlite'))})));
 ok('write-outside-denied', !tryDo(()=>fs.writeFileSync(${JSON.stringify(outside)},'x')));
-ok('source-checkout-hidden', !tryDo(()=>fs.readFileSync(${JSON.stringify(join(f.config.repository, 'verify.mjs'))})));
 ok('git-in-own-worktree', tryDo(()=>require('child_process').execFileSync('git',['status','--porcelain'],{stdio:'pipe'})));
 const done=()=>{fs.mkdirSync('.reports',{recursive:true});fs.writeFileSync(process.env.DEVCONTOUR_REPORT_PATH,'<testsuite>'+cases.join('')+'</testsuite>');process.exit(0)};
 const s=net.createServer(c=>c.end('pong')).listen(0,'127.0.0.1',()=>{
-  net.connect(s.address().port,'127.0.0.1').on('data',()=>{ok('localhost-works',true);s.close();
-    https.get('https://example.com',{timeout:5000},()=>{ok('egress-denied',false);done()}).on('error',()=>{ok('egress-denied',true);done()}).on('timeout',function(){this.destroy()});
-  }).on('error',()=>{ok('localhost-works',false);done()});
+  net.connect(s.address().port,'127.0.0.1').on('data',()=>{ok('localhost-works',true);s.close();done()})
+  .on('error',()=>{ok('localhost-works',false);done()});
 });`;
     f.h.config.gates[0].command = [process.execPath, '-e', script];
     f.h.config.gates[0].report = { type: 'junit', path: '.reports/isolation.xml' };
@@ -46,34 +47,25 @@ const s=net.createServer(c=>c.end('pong')).listen(0,'127.0.0.1',()=>{
     // Демо-фикстура приходит с уже выполненными задачами: берётся прогон,
     // созданный этим запуском.
     const run = f.store.read().runs.at(-1)!;
-    const task = f.store.read().tasks.find((t) => t.id === run.taskId)!;
     const evidence = run.evidence.find((e) => e.gate === f.h.config.gates[0].id)!;
     assert.deepEqual(
       Object.fromEntries((evidence.tests ?? []).map((t) => [t.id, t.status])),
       {
         'reads-own-worktree': 'passed',
+        'writes-own-worktree': 'passed',
         'writes-scratch': 'passed',
-        'controller-db-hidden': 'passed',
         'write-outside-denied': 'passed',
-        'source-checkout-hidden': 'passed',
         'git-in-own-worktree': 'passed',
         'localhost-works': 'passed',
-        'egress-denied': 'passed',
       },
       evidence.summary,
     );
-    assert.equal(existsSync(outside), false, 'внешняя сверка: файла вне worktree нет');
-    assert.equal(task.status, 'done', task.failure);
-    // Политика записана рядом с артефактами проверки — видно, чем её ограничили.
-    const policy = JSON.parse(
-      await readFile(
-        join(f.root, 'artifacts', run.id, 'candidate', f.h.config.gates[0].id, 'isolation.json'),
-        'utf8',
-      ),
-    );
-    assert.ok(policy.filesystem.denyRead.some((p: string) => p.endsWith('/.ssh')));
+    assert.equal(existsSync(outside), false, 'внешняя сверка: файла вне границы записи нет');
   } finally {
     await f.cleanup();
+    // Убирается только свой каталог теста с уникальным именем.
+    if (guarded.startsWith('/tmp/devcontour-guard-'))
+      await rm(guarded, { recursive: true, force: true });
   }
 });
 // «Без механизма песочницы проверка не запускается; снять изоляцию можно
@@ -329,10 +321,11 @@ test('Локаль системных утилит: даты и числа в C,
   assert.equal(lsofName('/tmp/a\\\\x41b'), '/tmp/a\\x41b', 'экранированная обратная косая');
   assert.equal(lsofName('/tmp/лок a'), '/tmp/лок a');
 });
-test('Проверка повторяется, только если песочница отказала до запуска команды', async () => {
+test('Начавшаяся проверка не повторяется; ненайденная команда отклоняется до запуска', async () => {
   // Повтор по тексту stderr перезапускал уже начавшуюся команду: её первый
-  // провал терялся, а побочные эффекты удваивались. Признак — метка старта,
-  // которую обёртка создаёт внутри песочницы перед exec.
+  // провал терялся, а побочные эффекты удваивались. В облегчённом режиме
+  // песочницы, отказывающей до старта, нет: команда, которой нет, —
+  // отказ до запуска, начавшаяся — один запуск.
   const f = fixture();
   const dir = await mkdtemp(join(tmpdir(), 'devcontour-retry-'));
   try {
@@ -363,14 +356,20 @@ test('Проверка повторяется, только если песоч�
     assert.equal(started.attempts, 1);
     assert.equal(await readFile(count, 'utf8'), 'x', 'команда выполнилась ровно один раз');
 
-    // Песочница отказала до старта (в PATH нет даже `which`): повторы идут,
-    // а команда не выполнялась ни разу.
-    const refused = await run(
-      [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(count)},'y')`],
-      { PATH: '/nonexistent', HOME: process.env.HOME },
+    // Исполняемого файла нет: отказ до запуска, команда не выполнялась.
+    await assert.rejects(
+      run(
+        [
+          'devcontour-no-such-tool',
+          '-e',
+          `require('fs').appendFileSync(${JSON.stringify(count)},'y')`,
+        ],
+        {
+          PATH: '/nonexistent',
+          HOME: process.env.HOME,
+        },
+      ),
     );
-    assert.notEqual(refused.code, 0);
-    assert.equal(refused.attempts, 3, 'отказ до старта повторяется');
     assert.equal(await readFile(count, 'utf8'), 'x', 'непосредственно команда не запускалась');
   } finally {
     f.cleanup();
@@ -380,9 +379,12 @@ test('Проверка повторяется, только если песоч�
 
 test('Граница закрывает исходные checkout всех репозиториев, оставляя их .git', async () => {
   // Работа идёт в своём worktree; чужое рабочее дерево исполнителю и
-  // проверке не нужно. В демо-фикстуре репозиторий лежит внутри каталога
-  // контура, поэтому здесь проверяется сама граница, а её исполнение — в
-  // тесте песочницы проверки выше.
+  // проверке не нужно. Здесь проверяется только состав границы: исполнения
+  // чтения в этом файле нет. В облегчённом режиме исполнитель и проверки
+  // идут на хосте, и `hidden` их чтение не закрывает — их граница только
+  // запись (первый тест файла). Тот же состав закрытых каталогов закрывает
+  // чтение в песочнице ОС ревьюера и, в строгом режиме harness, — у
+  // исполнителя и проверок.
   const f = await runtimeFixture();
   try {
     const boundary = new Scheduler(f.h, f.root).boundary('main');
@@ -394,29 +396,30 @@ test('Граница закрывает исходные checkout всех ре�
   }
 });
 
-test('Проверка, которой песочница закрыла сеть, — отказ окружения, а не провал кода', async () => {
+test('Облегчённый режим не закрывает сеть проверки: сетевой провал — провал проверки, а не отказ окружения', async () => {
+  // В строгом режиме песочница закрывала сеть вне isolation.domains, и такой
+  // отказ был отказом окружения с советом про домены. В облегчённом gate
+  // идёт на хосте с сетью: отказ соединения — его собственный провал.
+  // Адрес локальный и закрытый — тест не зависит от интернета.
   const f = await runtimeFixture();
   try {
-    const networkCommand = [
-      'sh',
-      '-c',
-      'echo "GET https://registry.npmjs.org/-/ping"; curl -sS -o /dev/null https://registry.npmjs.org/-/ping',
-    ];
-    // Проверка с сетью — отдельная проверка вида check рядом с test gate профиля.
     f.h.config.gates.push({
       ...f.h.config.gates[0],
       id: 'network-check',
       kind: 'check',
       report: undefined,
-      command: networkCommand,
+      command: [
+        process.execPath,
+        '-e',
+        "require('net').connect(9,'127.0.0.1').on('error',e=>{console.error('connect: '+e.code);process.exit(3)}).on('connect',()=>process.exit(0))",
+      ],
     });
     reapprove(f.h);
     f.h.pause(false);
     await new Scheduler(f.h, f.root).drain();
     const run = f.store.read().runs.at(-1)!;
-    assert.equal(run.failureKind, 'environment', run.error);
-    assert.match(run.error!, /registry\.npmjs\.org/);
-    assert.match(run.error!, /isolation\.domains/);
+    assert.equal(run.failureKind, 'gate', run.error);
+    assert.doesNotMatch(run.error ?? '', /isolation\.domains/);
   } finally {
     await f.cleanup();
   }

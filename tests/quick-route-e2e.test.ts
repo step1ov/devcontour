@@ -36,6 +36,15 @@ import { repositories } from '../src/core/repositories.ts';
 import type { QuickStep } from '../src/runner/quick.ts';
 import { cliArgs } from './cli-command.ts';
 
+type QuickEvidence = {
+  kind: string;
+  passed: boolean;
+  sha: string;
+  gate?: string;
+  summary: string;
+  reused?: true;
+};
+
 const prefix = 'devcontour-quick-e2e-';
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 /** Удаляет только каталог, созданный этим тестом во временной папке системы. */
@@ -206,8 +215,8 @@ type QuickView = {
       baseSha: string | null;
       candidateSha: string | null;
       integrationSha: string | null;
-      candidate: { kind: string; passed: boolean; sha: string; gate?: string; summary: string }[];
-      integration: { kind: string; passed: boolean; sha: string; gate?: string; summary: string }[];
+      candidate: QuickEvidence[];
+      integration: QuickEvidence[];
     } | null;
     diff: { count: number; files: { path: string }[] } | null;
     next: string | null;
@@ -636,9 +645,21 @@ for (const [manager, mode] of [
               ],
             );
             assert.ok(phase.every((e) => e.sha === sha));
-            // Учебный ревьюер называет себя: это не AI-review.
-            assert.match(phase.find((e) => e.kind === 'review')!.summary, /не AI-review/);
           }
+          // Учебный ревьюер называет себя: это не AI-review.
+          const candidateReview = run.candidate.find((e) => e.kind === 'review')!;
+          assert.match(candidateReview.summary, /не AI-review/);
+          assert.equal(candidateReview.reused, undefined);
+          // Облегчённый режим harness переносит ревью кандидата на интеграцию,
+          // если дерево слияния равно дереву кандидата (integrationReuse,
+          // alpha.71): target здесь не сдвигается, поэтому перенос обязателен,
+          // и запись интеграции ссылается на ревью кандидата, а не на вызов.
+          const integrationReview = run.integration.find((e) => e.kind === 'review')!;
+          assert.equal(integrationReview.reused, true, integrationReview.summary);
+          assert.match(
+            integrationReview.summary,
+            /^PASS взято из кандидата: ревью кандидата \S+ перенесено/,
+          );
           const target = (
             await call<{ config: { repositories: { targetBranch: string }[] } }>(
               app.url,
