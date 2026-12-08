@@ -229,12 +229,14 @@ for (const storage of ['central', 'component'] as const)
       assert.equal(run.input?.requestId, listed.requestId);
       // Writer и reviewer видели файл ответа. Облегчённый режим harness
       // переносит ревью кандидата на интеграцию при том же дереве
-      // (integrationReuse, alpha.71): тогда вызов ревью один.
+      // (integrationReuse, alpha.71): одна задача, база не двигалась — дерево
+      // слияния равно дереву кандидата, вызов ревью один.
       const marker = `### input/${listed.requestId}.md`;
       assert.ok(prompts.filter((p) => p.startsWith('writer:')).every((p) => p.includes(marker)));
       const reviews = prompts.filter((p) => p.startsWith('review:'));
       const reused = run.evidence.some((e) => e.phase === 'integration' && e.reusedEvidence);
-      assert.equal(reviews.length, reused ? 1 : 2);
+      assert.equal(reused, true, 'ревью кандидата перенесено на интеграцию');
+      assert.equal(reviews.length, 1);
       assert.ok(reviews.every((p) => p.includes(marker)));
       const [after] = service.list({ taskId }).requests;
       assert.equal(after.state, 'delivered');

@@ -281,11 +281,13 @@ test('Real Git acceptance covers intent; criteria changes invalidate coverage an
     assert.equal(f.report().coverageComplete, true);
     assert.equal(f.report().releaseAccepted, false);
     // Облегчённый режим harness переносит ревью кандидата на интеграцию при
-    // том же дереве (integrationReuse, alpha.71): тогда второго ревью нет.
+    // том же дереве (integrationReuse, alpha.71): одна задача, база не
+    // двигалась — второго ревью нет.
     const reusedReview = f.store
       .read()
       .runs.some((r) => r.evidence.some((e) => e.phase === 'integration' && e.reusedEvidence));
-    assert.equal(prompts.length, reusedReview ? 2 : 3);
+    assert.equal(reusedReview, true, 'ревью кандидата перенесено на интеграцию');
+    assert.equal(prompts.length, 2);
     assert.ok(
       prompts.every((p) => p.includes('Keep access control') && p.includes('REQ-intent-list')),
     );
