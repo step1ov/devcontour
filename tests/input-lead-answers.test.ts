@@ -7,9 +7,9 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AttentionService } from '../src/application/attention.ts';
-import { inputPolicyOf } from 'devcontour-harness';
+import { inputPolicyOf, leadAnswerBasis, type InputRequest } from 'devcontour-harness';
 import { executionOf } from '../src/harness/execution.ts';
-import { policyFromConfig } from '../src/harness/policy.ts';
+import { LEAD_ANSWERS, leadDecides, policyFromConfig } from '../src/harness/policy.ts';
 import { byKey } from './attention-fixture.ts';
 import { controlled, inputDemos, inputFixture, untilQuestion } from './input-fixture.ts';
 
@@ -146,6 +146,41 @@ test('agent mode: a user-visible question goes to the owner; the lead is refused
     } finally {
       await f.cleanup();
     }
+  }
+});
+
+test('agent mode: a technical question about a gate definition or acceptance stays with the owner (empty technicalAreas)', () => {
+  // harness alpha.84 отдаёт ведущему технический вопрос об определении gate
+  // (поле `gate`) и вопрос, рекомендованный вариант которого не меняет
+  // поведения, — только при непустых `technicalAreas`. У DevContour список
+  // пуст: оба вопроса с минимумом `declared` по-прежнему у владельца.
+  const question = (gate: string | undefined, forUser: string) =>
+    ({
+      kind: 'question',
+      blocking: true,
+      effectiveSeverity: 6,
+      floors: ['declared'],
+      ...(gate ? { gate } : {}),
+      question: {
+        impact: 'technical',
+        affects: ['acceptance'],
+        recommended: 'keep',
+        options: [
+          { id: 'keep', label: 'Keep the gate', forUser },
+          { id: 'drop', label: 'Drop the gate' },
+        ],
+      },
+    }) as unknown as InputRequest;
+  const byGate = question('test', 'Tests run as before.');
+  const unchanged = question(undefined, 'Nothing changes for users.');
+  for (const r of [byGate, unchanged]) {
+    assert.equal(leadDecides({ approvalMode: 'agent' }, r), false);
+    assert.equal(leadAnswerBasis(r, { leadAnswers: LEAD_ANSWERS }), null);
+    // С областями ведущего движок отдал бы вопрос ведущему: правило живое.
+    assert.equal(
+      leadAnswerBasis(r, { leadAnswers: { ...LEAD_ANSWERS, technicalAreas: ['internal'] } }),
+      'technical',
+    );
   }
 });
 
