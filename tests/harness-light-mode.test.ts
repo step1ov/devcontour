@@ -324,6 +324,37 @@ test('Повтор оператора со сбросом исчерпанных
   }
 });
 
+test('Повтор оператором отменённой задачи с удержанием gate удержание не снимает', () => {
+  const { f, id, hold, held, current } = heldBoard(true);
+  try {
+    held({ status: 'cancelled', cancelledBy: 'operator' });
+    f.h.retry(id, undefined, 'operator');
+    assert.deepEqual(current().environmentHold, hold, 'удержание осталось');
+    assert.equal(f.h.claim('test'), undefined, 'gate по-прежнему удержан');
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('Повтор оператором задачи без удержания не снимает удержание другой задачи', () => {
+  const { f, id, hold, current } = heldBoard(true);
+  try {
+    const other = f.store.read().tasks.find((t) => t.id !== id)!;
+    f.store.change('test.other-failed', (s) => {
+      Object.assign(
+        s.tasks.find((x) => x.id === other.id)!,
+        { status: 'failed', attempt: 1 },
+      );
+    });
+    f.h.retry(other.id, undefined, 'operator');
+    assert.equal(f.store.read().tasks.find((x) => x.id === other.id)!.environmentHold, undefined);
+    assert.deepEqual(current().environmentHold, hold, 'удержание другой задачи осталось');
+    assert.equal(f.h.claim('test'), undefined, 'gate по-прежнему удержан');
+  } finally {
+    f.cleanup();
+  }
+});
+
 test('Сброс неисчерпанных попыток не выполняется, и ответ это говорит', () => {
   const f = fixture();
   try {
