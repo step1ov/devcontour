@@ -73,6 +73,9 @@ export function testEnvironment(base = process.env) {
       DOCKER_CONTEXT: '',
       ...(dockerHost ? { DOCKER_HOST: dockerHost } : {}),
       GIT_CONFIG_GLOBAL: join(home, '.gitconfig'),
+      // The harness engine sweeps abandoned controller roots in the system /tmp
+      // once per process; test workers must not touch roots of real runs.
+      HARNESS_TEMP_SWEEP: 'off',
       GIT_AUTHOR_NAME: 'DevContour test',
       GIT_AUTHOR_EMAIL: 'test@example.invalid',
       GIT_COMMITTER_NAME: 'DevContour test',
